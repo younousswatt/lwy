@@ -928,71 +928,7 @@ Créez l'application complète "Ma bibliothèque de films" avec toutes les fonct
 L'application doit être complète, testée, et documentée.
 </Exercise>
 
-<Solution>
-L'application complète intègre tous les modules créés dans les exercices précédents. Structure finale :
 
-```
-bibliotheque-films/
-├── index.html
-├── css/
-│   ├── variables.css
-│   ├── reset.css
-│   └── main.css
-├── js/
-│   ├── api.js
-│   ├── storage.js
-│   ├── ui.js
-│   └── main.js
-├── images/
-│   └── favicon.svg
-├── .gitignore
-└── README.md
-```
-
-index.html :
-```html
-<!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ma bibliothèque de films</title>
-  <link rel="stylesheet" href="css/variables.css">
-  <link rel="stylesheet" href="css/reset.css">
-  <link rel="stylesheet" href="css/main.css">
-</head>
-<body>
-  <header>
-    <h1>🎬 Ma bibliothèque de films</h1>
-    <div class="search-container">
-      <input type="text" id="recherche" placeholder="Rechercher un film...">
-      <button id="btn-recherche">Rechercher</button>
-    </div>
-  </header>
-
-  <main>
-    <section>
-      <h2>Films populaires</h2>
-      <div id="populaires" class="film-grid"></div>
-    </section>
-
-    <section id="resultats-section" style="display: none;">
-      <h2>Résultats de recherche</h2>
-      <div id="resultats" class="film-grid"></div>
-    </section>
-
-    <div id="details"></div>
-    <div id="loader">Chargement...</div>
-    <div id="erreur"></div>
-  </main>
-
-  <script type="module" src="js/main.js"></script>
-</body>
-</html>
-```
-
-L'application est maintenant complète, fonctionnelle, et prête à être partagée.
-</Solution>
 
 ## Livrable
 
@@ -1050,3 +986,14 @@ Créez l'application complète "Ma bibliothèque de films". L'application doit i
 - [Web Application Architecture](https://github.com/fnando/35) : Guide sur l'architecture d'applications web.
 - [JavaScript Design Patterns](https://addyosmani.com/resources/essentialjsdesignpatterns/book/) : Livre sur les patterns de conception en JavaScript.
 - [Clean Code JavaScript](https://github.com/ryanmcdermott/clean-code-javascript) : Guide sur les bonnes pratiques en JavaScript.
+
+## Lancer et remettre le projet sous Windows
+
+Ouvrez le dossier qui contient `package.json` dans VS Code. Dans le terminal PowerShell, installez les dependances puis demarrez le serveur avec les scripts indiques dans le fichier :
+
+```powershell
+npm install
+npm run dev
+```
+
+Ouvrez l'adresse locale affichee dans le terminal. Arretez le serveur avec `Ctrl+C`, puis executez le script de build du projet avant de remettre le travail. N'envoyez pas le dossier `node_modules`; conservez le fichier de verrouillage `package-lock.json`.

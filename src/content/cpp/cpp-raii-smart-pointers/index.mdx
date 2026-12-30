@@ -96,6 +96,46 @@ Un destructeur doit libérer ses ressources sans lancer d'exception. Les objets 
 N'appelez pas `delete` sur un pointeur obtenu depuis `unique_ptr` ou `shared_ptr`. Le propriétaire RAII doit rester seul responsable de la libération.
 </Callout>
 
+## Lire la propriété avant de choisir un pointeur
+
+RAII signifie que la durée de vie d'une ressource est attachée à celle d'un objet C++. À la sortie du bloc, le destructeur de l'objet libère automatiquement sa ressource, y compris si une exception est levée. Une ressource peut être de la mémoire, mais aussi un fichier ou un verrou.
+
+`std::unique_ptr<T>` exprime une propriété unique. Il ne se copie pas; il peut être déplacé vers un nouveau propriétaire :
+
+```cpp
+#include <memory>
+
+auto livre = std::make_unique<Livre>("Une si longue lettre");
+auto bibliotheque = std::move(livre);
+```
+
+Après le déplacement, `bibliotheque` possède l'objet et `livre` est vide. `std::move` ne déplace pas par magie : il autorise l'opération de déplacement. Utiliser l'ancien pointeur sans tester sa validité serait un contre-exemple.
+
+### Emprunt et propriété partagée
+
+Si une fonction utilise un objet sans en devenir propriétaire, passez une référence ou un pointeur non propriétaire avec une durée de vie claire :
+
+```cpp
+void afficher(const Livre& livre)
+{
+    std::cout << livre.titre() << '\n';
+}
+```
+
+La fonction ne détruit pas le livre. `std::shared_ptr` ne doit pas servir de valeur par défaut : il introduit un compteur partagé et rend l'instant de destruction moins évident. Il convient quand plusieurs propriétaires indépendants doivent réellement prolonger la vie du même objet.
+
+Un cycle de `shared_ptr` empêche la destruction, car chaque objet attend que l'autre libère son compteur. Utilisez `std::weak_ptr` pour un lien d'observation qui ne possède pas l'objet.
+
+### Contre-exemple : gestion manuelle fragile
+
+```cpp
+auto* p = new Livre("Dune");
+// si une exception survient ici, le code peut oublier delete p
+delete p;
+```
+
+Chaque chemin de sortie doit libérer exactement une fois. Un `unique_ptr` garde la propriété même si une exception interrompt le bloc. N'utilisez un pointeur brut que pour observer une ressource dont la propriété est définie ailleurs, pas comme gestionnaire de mémoire par défaut.
+
 ## Erreurs fréquentes
 
 **Utiliser `shared_ptr` partout**

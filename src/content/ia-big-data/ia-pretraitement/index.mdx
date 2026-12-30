@@ -1,0 +1,526 @@
+# Prétraitement des données : normalisation et encodage
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous serez capable de :
+
+* Expliquer pourquoi le prétraitement est indispensable pour certains algorithmes et inutile pour d'autres.
+* Choisir et appliquer le bon scaler numérique (`StandardScaler`, `MinMaxScaler`, `RobustScaler`, `Normalizer`, `MaxAbsScaler`).
+* Transformer des distributions asymétriques avec `FunctionTransformer`, `PowerTransformer` et `QuantileTransformer`.
+* Encoder correctement des variables catégorielles nominales et ordinales avec `OneHotEncoder` et `OrdinalEncoder`.
+* Éviter les pièges classiques : fuite de données, `LabelEncoder` sur les features, ordre alphabétique trompeur.
+* Construire un prétraitement reproductible dans un `Pipeline` scikit learn.
+
+## Prérequis
+
+Ce chapitre suppose acquis les modules « Concepts fondamentaux du Machine Learning » et « Prise en main de scikit et cycle de vie d'un modèle ». Vous devez être à l'aise avec les notions de `Pipeline`, `fit_transform` sur le train et `transform` sur le test, ainsi qu'avec NumPy et pandas.
+
+## Pourquoi prétraiter les données
+
+### Sensibilité des algorithmes à l'échelle
+
+Tous les algorithmes ne réagissent pas de la même façon aux échelles des variables. Les modèles fondés sur des distances (K plus proches voisins, SVM, KMeans) ou sur une descente de gradient (régression logistique, réseaux de neurones) sont très sensibles : une variable exprimée en millions (revenu) écrasera une variable exprimée en années (ancienneté).
+
+À l'inverse, les arbres de décision et les forêts aléatoires coupent sur des seuils et ne sont pas affectés par l'échelle.
+
+### Démonstration concrète
+
+```python
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import accuracy_score
+
+# Jeu de données avec deux échelles très différentes
+X, y = make_classification(
+    n_samples=800, n_features=2, n_redundant=0,
+    n_informative=2, random_state=42
+)
+rng = np.random.default_rng(42)
+X[:, 0] = X[:, 0] * 50000 + 200000   # revenu en francs CFA
+X[:, 1] = X[:, 1] * 2 + 30            # âge en années
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+# Sans mise à l'échelle
+modele_brut = LogisticRegression(max_iter=2000)
+modele_brut.fit(X_train, y_train)
+acc_brut = accuracy_score(y_test, modele_brut.predict(X_test))
+
+# Avec mise à l'échelle dans un Pipeline
+modele_scale = Pipeline([
+    ("scaler", StandardScaler()),
+    ("clf", LogisticRegression(max_iter=2000))
+])
+modele_scale.fit(X_train, y_train)
+acc_scale = accuracy_score(y_test, modele_scale.predict(X_test))
+
+print(f"Exactitude sans mise à l'échelle : {acc_brut:.3f}")
+print(f"Exactitude avec StandardScaler   : {acc_scale:.3f}")
+```
+
+La mise à l'échelle permet au modèle de converger correctement et d'accorder une importance équilibrée aux deux variables.
+
+## Mettre à l'échelle les variables numériques
+
+### Comparaison des principaux scalers
+
+On compare les scalers sur un jeu de données contenant une valeur aberrante extrême pour bien voir leur comportement.
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler, MaxAbsScaler
+
+rng = np.random.default_rng(42)
+# Colonne avec une valeur aberrante volontaire
+revenu = np.array([200, 220, 250, 270, 260, 240, 230, 210, 255, 50000], dtype=float)
+X = revenu.reshape(-1, 1)
+
+scalers = {
+    "StandardScaler": StandardScaler(),
+    "MinMaxScaler": MinMaxScaler(),
+    "RobustScaler": RobustScaler(),
+    "MaxAbsScaler": MaxAbsScaler(),
+}
+
+print("Valeurs originales :", revenu[:5].tolist(), "...", revenu[-1])
+for nom, scaler in scalers.items():
+    Xt = scaler.fit_transform(X).ravel()
+    print(f"{nom:15s} min={Xt.min():7.3f} max={Xt.max():7.3f} médiane={np.median(Xt):7.3f}")
+```
+
+### StandardScaler
+
+Formule : `z = (x - mu) / sigma` où `mu` est la moyenne et `sigma` l'écart type. Le résultat est centré en 0 avec un écart type de 1. Il est sensible aux valeurs aberrantes car la moyenne et l'écart type sont eux-mêmes influencés par les extrêmes.
+
+### MinMaxScaler
+
+Ramène les valeurs dans un intervalle, par défaut `[0, 1]`. Très sensible aux outliers : une seule valeur extrême écrase toutes les autres dans un tout petit intervalle. L'argument `feature_range` permet de choisir un autre intervalle.
+
+### RobustScaler
+
+Utilise la médiane et l'écart interquartile (IQR, intervalle entre le 25e et le 75e centile). Comme la médiane et l'IQR résistent aux valeurs extrêmes, ce scaler est le bon choix quand les données contiennent des outliers.
+
+### Normalizer (à ne pas confondre avec un scaler de colonnes)
+
+`Normalizer` ne met pas les colonnes à l'échelle. Il normalise chaque **ligne** pour que sa norme (L2 par défaut) vaille 1. On l'utilise pour comparer des directions de vecteurs (par exemple des vecteurs TF-IDF en texte), pas pour mettre des colonnes sur une échelle comparable.
+
+```python
+import numpy as np
+from sklearn.preprocessing import Normalizer, StandardScaler
+
+X = np.array([[100, 1], [200, 2], [300, 3]], dtype=float)
+
+# StandardScaler : agit sur les colonnes
+col = StandardScaler().fit_transform(X)
+print("StandardScaler (par colonne), moyenne col 0 :", round(col[:, 0].mean(), 6))
+
+# Normalizer : agit sur les lignes (norme L2 = 1 par ligne)
+row = Normalizer(norm="l2").fit_transform(X)
+normes = np.sqrt((row ** 2).sum(axis=1))
+print("Normalizer (par ligne), normes :", np.round(normes, 3))
+```
+
+<Callout type="warn">
+
+Confondre `Normalizer` et `StandardScaler` est une erreur fréquente. `Normalizer` travaille ligne par ligne (chaque observation devient un vecteur unitaire). Pour mettre des colonnes sur la même échelle, utilisez un scaler de colonnes comme `StandardScaler` ou `RobustScaler`.
+
+</Callout>
+
+### MaxAbsScaler
+
+Divise chaque valeur par la valeur absolue maximale de la colonne. Le résultat est dans l'intervalle de -1 à 1. Il ne centre pas les données, ce qui le rend utile pour les matrices creuses (sparse) où centrer détruirait la structure de zéros.
+
+### Règle d'or
+
+On ajuste le scaler sur le train uniquement, puis on applique la transformation au test. Cela évite la fuite de données.
+
+```python
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+
+rng = np.random.default_rng(42)
+X = rng.normal(loc=100, scale=20, size=(200, 2))
+
+X_train, X_test = train_test_split(X, test_size=0.2, random_state=42)
+
+scaler = StandardScaler()
+scaler.fit(X_train)                    # ajusté sur le train uniquement
+X_train_s = scaler.transform(X_train)
+X_test_s = scaler.transform(X_test)
+
+print("Moyenne apprise sur le train :", np.round(scaler.mean_, 2))
+print("Moyenne du train transformé  :", np.round(X_train_s.mean(axis=0), 3))
+print("Moyenne du test transformé   :", np.round(X_test_s.mean(axis=0), 3))
+```
+
+La moyenne du test transformé n'est pas exactement 0, ce qui est normal : on a utilisé les statistiques du train.
+
+## Transformer la distribution des variables
+
+Certaines variables sont très asymétriques (revenus, montants de transaction). Quelques transformations aident à les rapprocher d'une forme plus régulière.
+
+### FunctionTransformer pour le logarithme
+
+`np.log1p` calcule `log(1 + x)` et fonctionne pour des valeurs nulles ou positives. C'est pratique pour des montants qui commencent à 0.
+
+### PowerTransformer
+
+`PowerTransformer` cherche une transformation de puissance qui rend la distribution plus gaussienne.
+
+* `method='yeo-johnson'` accepte les valeurs nulles et négatives.
+* `method='box-cox'` exige des valeurs strictement positives.
+
+### QuantileTransformer
+
+`QuantileTransformer` remappe les valeurs selon leurs rangs pour suivre une distribution cible (uniforme ou normale). Il est très puissant sur les distributions bizarres, mais il est non linéaire et peut déformer des relations linéaires.
+
+```python
+import numpy as np
+from sklearn.preprocessing import PowerTransformer
+
+rng = np.random.default_rng(42)
+x_pos = rng.exponential(scale=2.0, size=(200, 1))           # strictement positif
+x_mix = rng.normal(loc=0, scale=2.0, size=(200, 1))          # contient des négatifs
+
+# Yeo-Johnson fonctionne sur les deux
+pt_yj = PowerTransformer(method="yeo-johnson")
+x_yj = pt_yj.fit_transform(x_mix)
+print("Yeo-Johnson sur données mixtes : ok, moyenne ~", round(float(x_yj.mean()), 3))
+
+# Box-Cox exige des valeurs strictement positives
+pt_bc = PowerTransformer(method="box-cox")
+x_bc = pt_bc.fit_transform(x_pos)
+print("Box-Cox sur données positives  : ok, moyenne ~", round(float(x_bc.mean()), 3))
+
+# Box-Cox sur des données avec négatifs provoque une erreur
+try:
+    pt_bc.fit_transform(x_mix)
+except ValueError as e:
+    print("Box-Cox sur données mixtes     : erreur attendue")
+```
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import PowerTransformer, QuantileTransformer
+
+rng = np.random.default_rng(42)
+x = rng.exponential(scale=2.0, size=(1000, 1))
+
+x_yj = PowerTransformer(method="yeo-johnson").fit_transform(x)
+x_qt = QuantileTransformer(output_distribution="normal", random_state=42).fit_transform(x)
+
+fig, axes = plt.subplots(1, 3, figsize=(9, 4.5))
+axes[0].hist(x, bins=30, color="#6439ff", edgecolor="white")
+axes[0].set_title("Originale (asymétrique)")
+axes[1].hist(x_yj, bins=30, color="#4f75ff", edgecolor="white")
+axes[1].set_title("Après Yeo Johnson")
+axes[2].hist(x_qt, bins=30, color="#00ccdd", edgecolor="white")
+axes[2].set_title("Après QuantileTransformer")
+for ax in axes:
+    ax.set_xlabel("Valeur")
+    ax.set_ylabel("Fréquence")
+plt.tight_layout()
+plt.show()
+```
+
+La figure montre comment les deux transformations rapprochent la distribution d'une forme plus symétrique. `QuantileTransformer` produit la forme la plus gaussienne, mais au prix d'une déformation non linéaire.
+
+## Encoder les variables catégorielles
+
+### Nominale ou ordinale
+
+Une variable **nominale** n'a pas d'ordre naturel (ville, couleur, canal). Une variable **ordinale** possède un ordre métier (petit, moyen, grand ; niveau débutant, intermédiaire, avancé).
+
+### OneHotEncoder pour les variables nominales
+
+`OneHotEncoder` crée une colonne binaire par modalité. C'est l'encodage standard pour les catégories sans ordre.
+
+Paramètres importants :
+
+* `sparse_output=False` pour obtenir un tableau dense lisible (en scikit learn 1.2+ le nom est `sparse_output`, l'ancien `sparse` est supprimé).
+* `handle_unknown='ignore'` pour ne pas échouer face à une catégorie inconnue en production (elle sera encodée en ligne de zéros).
+* `drop='first'` pour supprimer une modalité de référence et éviter la colinéarité parfaite (piège des variables fictives) dans les modèles linéaires non régularisés.
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.preprocessing import OneHotEncoder
+
+X = pd.DataFrame({"ville": ["Dakar", "Abidjan", "Lomé", "Dakar", "Abidjan"]})
+
+enc = OneHotEncoder(sparse_output=False, handle_unknown="ignore")
+Xt = enc.fit_transform(X)
+
+colonnes = enc.get_feature_names_out(["ville"])
+print("Colonnes :", list(colonnes))
+print(pd.DataFrame(Xt, columns=colonnes).head().to_string(index=False))
+
+# Nouvelle catégorie inconnue en production
+X_new = pd.DataFrame({"ville": ["Cotonou"]})
+Xt_new = enc.transform(X_new)
+print("Catégorie inconnue encodée :", Xt_new[0].tolist())
+```
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.preprocessing import OneHotEncoder
+
+X_train = pd.DataFrame({"canal": ["mobile", "web", "agence"]})
+X_test = pd.DataFrame({"canal": ["sms"]})
+
+# Sans handle_unknown='ignore', une catégorie inconnue provoque une erreur
+enc_strict = OneHotEncoder(sparse_output=False)
+enc_strict.fit(X_train)
+try:
+    enc_strict.transform(X_test)
+except ValueError:
+    print("Sans handle_unknown : erreur sur une catégorie inconnue")
+
+enc_safe = OneHotEncoder(sparse_output=False, handle_unknown="ignore")
+enc_safe.fit(X_train)
+res = enc_safe.transform(X_test)
+print("Avec handle_unknown='ignore' :", res[0].tolist())
+```
+
+<Callout type="tip">
+
+En production, utilisez presque toujours `handle_unknown='ignore'`. Les nouvelles catégories arrivent souvent (nouvelle ville, nouveau produit) et ne doivent pas casser le modèle.
+
+</Callout>
+
+### OrdinalEncoder pour les variables ordinales
+
+Quand l'ordre a un sens métier, on utilise `OrdinalEncoder` en fournissant explicitement l'ordre des catégories. Ne laissez jamais l'ordre alphabétique décider à votre place.
+
+```python
+import pandas as pd
+from sklearn.preprocessing import OrdinalEncoder
+
+X = pd.DataFrame({"taille": ["M", "S", "L", "M", "L", "S"]})
+
+# Ordre métier explicite
+enc = OrdinalEncoder(categories=[["S", "M", "L"]])
+X["taille_code"] = enc.fit_transform(X[["taille"]])
+print(X.to_string(index=False))
+```
+
+Si l'on avait laissé l'ordre par défaut, l'ordre alphabétique aurait donné L, M, S, ce qui est faux pour une taille de vêtement.
+
+<Callout type="warn">
+
+N'utilisez jamais `OrdinalEncoder` sur une variable nominale (ville, couleur). Cela introduirait un ordre artificiel et des distances fausses entre catégories.
+
+</Callout>
+
+### Encodage par fréquence
+
+Une alternative simple pour les variables à forte cardinalité consiste à remplacer chaque catégorie par sa fréquence observée dans le train.
+
+```python
+import pandas as pd
+
+train = pd.Series(["Dakar", "Dakar", "Abidjan", "Lomé", "Dakar", "Abidjan"])
+freq = train.value_counts(normalize=True)
+print("Table de fréquences (calculée sur le train) :")
+print(freq.round(3).to_string())
+
+nouveau = pd.Series(["Dakar", "Lomé", "Cotonou"])
+code = nouveau.map(freq).fillna(0.0)
+print("Encodage du nouveau lot :", code.round(3).tolist())
+```
+
+La fréquence doit être calculée sur le train uniquement. Pour des cibles encodées (target encoding), il faut appliquer une validation croisée pour éviter une fuite de données.
+
+### LabelEncoder : uniquement pour la cible
+
+`LabelEncoder` transforme des étiquettes en entiers. Il est prévu pour la cible `y`, pas pour les colonnes de `X`. Pour les features, utilisez `OneHotEncoder` ou `OrdinalEncoder`.
+
+```python
+from sklearn.preprocessing import LabelEncoder
+
+y = ["faible", "moyen", "eleve", "moyen", "faible"]
+le = LabelEncoder()
+y_code = le.fit_transform(y)
+
+print("Classes apprises :", list(le.classes_))
+print("y encodé         :", y_code.tolist())
+print("Inverse          :", list(le.inverse_transform([0, 1, 2])))
+```
+
+## Encodage de texte : aperçu rapide
+
+Pour des champs de texte libre, scikit learn propose deux briques classiques :
+
+* `CountVectorizer` : compte les occurrences de chaque mot (sac de mots).
+* `TfidfVectorizer` : pondère les mots par leur fréquence dans le document et leur rareté dans le corpus (TF-IDF).
+
+Ces outils produisent des matrices creuses (beaucoup de zéros) adaptées aux modèles linéaires et aux classifieurs naïfs bayésiens. Le traitement approfondi du texte sera abordé dans des modules dédiés.
+
+```python
+from sklearn.feature_extraction.text import CountVectorizer
+
+corpus = [
+    "paiement mobile rapide et fiable",
+    "paiement rapide par agence",
+    "agence proche et fiable"
+]
+
+vect = CountVectorizer()
+X = vect.fit_transform(corpus)
+print("Vocabulaire :", vect.get_feature_names_out().tolist())
+print("Forme de la matrice :", X.shape)
+print("Ligne 1 (dense) :", X.toarray()[0].tolist())
+```
+
+## Pièges classiques et bonnes pratiques
+
+* **Fuite de données** : ajustez chaque transformeur sur le train uniquement, idéalement via un `Pipeline`.
+* **Mauvais scaler pour les outliers** : préférez `RobustScaler` quand la distribution contient des valeurs extrêmes.
+* **Confondre Normalizer et scaler de colonnes** : `Normalizer` agit ligne par ligne.
+* **OrdinalEncoder sur du nominal** : crée un ordre fictif. Utilisez `OneHotEncoder`.
+* **Oublier `handle_unknown='ignore'`** : le modèle cassera en production face à une nouvelle catégorie.
+* **LabelEncoder sur les features** : réservé à la cible `y`.
+* **Box-Cox sur des valeurs non positives** : utilisez `yeo-johnson` si des zéros ou des négatifs existent.
+
+<Callout type="warn">
+
+Un prétraitement incohérent entre l'entraînement et la production est l'une des premières causes d'écart de performance. Enregistrez le Pipeline complet (prétraitement + modèle) plutôt que le modèle seul.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Outil | Rôle | Exemple |
+| --- | --- | --- |
+| `StandardScaler` | Centre réduit (moyenne 0, écart type 1) | `StandardScaler().fit_transform(X_train)` |
+| `MinMaxScaler` | Ramène dans un intervalle | `MinMaxScaler(feature_range=(0, 1))` |
+| `RobustScaler` | Robuste aux outliers (médiane, IQR) | `RobustScaler()` |
+| `Normalizer` | Norme unitaire par ligne | `Normalizer(norm='l2')` |
+| `PowerTransformer` | Rend la distribution plus gaussienne | `PowerTransformer(method='yeo-johnson')` |
+| `OneHotEncoder` | Encode les catégories nominales | `OneHotEncoder(handle_unknown='ignore', sparse_output=False)` |
+| `OrdinalEncoder` | Encode les catégories ordinales avec ordre | `OrdinalEncoder(categories=[['S','M','L']])` |
+| `LabelEncoder` | Encode la cible `y` | `LabelEncoder().fit_transform(y)` |
+
+Points essentiels à retenir :
+
+* Choisissez le scaler selon la distribution et la sensibilité de l'algorithme.
+* Ajustez tout prétraitement sur le train uniquement, jamais sur le test.
+* Distinguez clairement variable nominale et ordinale avant d'encoder.
+* `OneHotEncoder` avec `handle_unknown='ignore'` est le choix sûr en production pour le nominal.
+* Sauvegardez le Pipeline complet pour garantir un prétraitement identique en inférence.
+
+À la fin de ce chapitre, vous savez construire un prétraitement propre pour des données numériques et catégorielles. Le livrable est un Pipeline scikit learn qui combine mise à l'échelle, encodage et modèle sans fuite de données.
+
+## Exercices d'application
+
+<Exercise n="1" title="Choisir le bon scaler" level="Échauffement">
+
+Vous disposez d'une colonne « revenu mensuel » qui contient des valeurs entre 80 000 et 600 000, mais aussi quelques valeurs à 25 000 000 correspondant à des dirigeants d'entreprise. Quel scaler choisiriez vous entre `StandardScaler`, `MinMaxScaler` et `RobustScaler` ? Justifiez en une phrase puis montrez un exemple en Python.
+
+</Exercise>
+
+<Solution>
+
+`RobustScaler` est le meilleur choix ici car la médiane et l'IQR ne sont pas déformés par les quelques valeurs extrêmes, contrairement à la moyenne (StandardScaler) et au min/max (MinMaxScaler).
+
+```python
+import numpy as np
+from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler
+
+revenu = np.array([80000, 120000, 150000, 200000, 600000, 25000000]).reshape(-1, 1)
+for nom, sc in [("StandardScaler", StandardScaler()), ("MinMaxScaler", MinMaxScaler()), ("RobustScaler", RobustScaler())]:
+    out = sc.fit_transform(revenu).ravel()
+    print(f"{nom:15s} valeurs centrales : {np.round(out[:3], 3)}")
+```
+
+</Solution>
+
+<Exercise n="2" title="Encoder des colonnes mixtes" level="Application">
+
+Construisez un DataFrame avec une colonne numérique `montant`, une colonne nominale `canal` (mobile, agence, web) et une colonne ordinale `priorite` (basse, moyenne, haute). Encodez `canal` en one hot et `priorite` avec un ordre explicite. Affichez le résultat.
+
+</Exercise>
+
+<Solution>
+
+On utilise `OneHotEncoder` pour le nominal et `OrdinalEncoder` avec l'ordre métier pour l'ordinal.
+
+```python
+import pandas as pd
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
+
+df = pd.DataFrame({
+    "montant": [10000, 25000, 15000, 30000],
+    "canal": ["mobile", "agence", "web", "mobile"],
+    "priorite": ["basse", "haute", "moyenne", "basse"]
+})
+
+ohe = OneHotEncoder(sparse_output=False, handle_unknown="ignore")
+canal_enc = ohe.fit_transform(df[["canal"]])
+canal_cols = ohe.get_feature_names_out(["canal"])
+
+ord_enc = OrdinalEncoder(categories=[["basse", "moyenne", "haute"]])
+prio_enc = ord_enc.fit_transform(df[["priorite"]])
+
+res = pd.DataFrame(canal_enc, columns=canal_cols)
+res["priorite_code"] = prio_enc.ravel()
+res["montant"] = df["montant"].values
+print(res.to_string(index=False))
+```
+
+</Solution>
+
+<Exercise n="3" title="Pipeline complet avec prétraitement robuste" level="Approfondissement">
+
+Créez un jeu de données simulé avec une colonne numérique contenant un outlier, une colonne catégorielle, et une cible binaire. Construisez un Pipeline avec `RobustScaler` pour le numérique et `OneHotEncoder(handle_unknown='ignore')` pour le catégoriel, puis une `LogisticRegression`. Comparez le score avec un Pipeline qui utilise `StandardScaler`.
+
+</Exercise>
+
+<Solution>
+
+Le `RobustScaler` résiste mieux à l'outlier et peut donner un modèle plus stable sur ce type de distribution.
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler, RobustScaler, OneHotEncoder
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+
+rng = np.random.default_rng(42)
+n = 400
+df = pd.DataFrame({
+    "revenu": rng.normal(200000, 50000, size=n),
+    "segment": rng.choice(["particulier", "pro", "entreprise"], size=n)
+})
+df.loc[0:5, "revenu"] = 50000000  # outliers
+y = ((df["revenu"] > 200000) | (df["segment"] == "entreprise")).astype(int)
+
+X_train, X_test, y_train, y_test = train_test_split(df, y, test_size=0.2, random_state=42, stratify=y)
+
+def faire_pipeline(scaler):
+    prep = ColumnTransformer([
+        ("num", scaler, ["revenu"]),
+        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), ["segment"])
+    ])
+    return Pipeline([("prep", prep), ("clf", LogisticRegression(max_iter=1000))])
+
+for nom, sc in [("StandardScaler", StandardScaler()), ("RobustScaler", RobustScaler())]:
+    pipe = faire_pipeline(sc)
+    pipe.fit(X_train, y_train)
+    print(f"{nom:15s} score test = {pipe.score(X_test, y_test):.3f}")
+```
+
+</Solution>

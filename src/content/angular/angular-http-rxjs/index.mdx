@@ -159,6 +159,41 @@ Abonnez-vous au résultat, vérifiez la méthode, l'URL et les paramètres, puis
 Les types génériques d'HttpClient facilitent l'édition mais ne vérifient pas les données reçues. Les entrées externes restent non fiables et peuvent nécessiter une validation à l'exécution.
 </Callout>
 
+## Suivre les états d'une requête HTTP
+
+`HttpClient` construit un `Observable` qui représente une réponse future. Un observable décrit une suite d'événements; il n'est pas la donnée elle-même. La requête est généralement envoyée quand on s'abonne, et une erreur réseau suit un chemin distinct du succès.
+
+Une interface asynchrone doit rendre visibles au minimum trois états : chargement, données disponibles et erreur. Une liste vide n'est pas la même chose qu'une requête qui n'a pas encore répondu.
+
+```typescript
+type Etat<T> =
+  | { statut: "chargement" }
+  | { statut: "succes"; donnees: T }
+  | { statut: "erreur"; message: string };
+```
+
+Cette union oblige le template à réfléchir à chaque état, au lieu d'utiliser `undefined` pour signifier simultanément « pas encore chargé », « aucun résultat » et « erreur ».
+
+### `switchMap` et réponses obsolètes
+
+Quand l'utilisateur tape une recherche, plusieurs requêtes peuvent se chevaucher. `switchMap` remplace l'observation de la requête précédente par la plus récente; cela évite qu'un résultat ancien écrase l'affichage courant. Ce n'est pas une annulation garantie au niveau de tout serveur, mais l'interface ne consomme plus la réponse abandonnée.
+
+```typescript
+this.recherche.valueChanges.pipe(
+  debounceTime(250),
+  distinctUntilChanged(),
+  switchMap((terme) => this.api.rechercher(terme)),
+);
+```
+
+Le délai réduit les appels pendant la frappe; `distinctUntilChanged` ignore une valeur identique. Pour une action qui doit conserver toutes les opérations, comme enregistrer chaque paiement, `switchMap` peut être un mauvais choix : le comportement doit correspondre au besoin métier.
+
+### Contre-exemple : s'abonner à l'intérieur d'un abonnement
+
+Des abonnements imbriqués rendent les erreurs, le nettoyage et l'ordre des réponses difficiles à raisonner. Composez les flux avec `switchMap`, `concatMap` ou `mergeMap` selon l'intention, puis laissez le template utiliser `async` lorsque cela convient.
+
+`catchError` doit produire un état d'erreur ou relancer l'erreur. Retourner une liste vide sans l'indiquer transforme un échec réseau en succès apparent et trompe l'utilisateur.
+
 ## Erreurs fréquentes
 
 **Confondre interface TypeScript et validation à l'exécution**

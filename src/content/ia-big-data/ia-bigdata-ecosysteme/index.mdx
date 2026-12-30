@@ -1,0 +1,488 @@
+# Écosystème Big Data, architectures et formats de données
+
+## Objectifs pédagogiques
+
+- Expliquer ce que recouvre réellement la notion de Big Data à travers les 5 V et des ordres de grandeur concrets.
+- Identifier les limites physiques d'un serveur unique et justifier l'intérêt des architectures distribuées.
+- Décrire le fonctionnement de HDFS, de YARN et du paradigme MapReduce sur un exemple concret.
+- Comparer les composants majeurs de l'écosystème Hadoop et les architectures Data Warehouse, Data Lake et Lakehouse.
+- Mesurer expérimentalement les différences de taille et de vitesse entre les formats CSV et Parquet avec Python.
+
+## Prérequis
+
+Ce chapitre suppose une aisance avec les bases de Python (variables, fonctions, listes, dictionnaires) et avec la manipulation de tableaux vus dans les modules NumPy, la base de la bibliothèque pandas, ainsi que le module sur les fichiers et formats de données. Aucune connaissance préalable de Hadoop n'est nécessaire.
+
+## Qu'est ce que le Big Data vraiment
+
+Le terme Big Data ne désigne pas seulement « beaucoup de lignes dans un tableau ». Il décrit une situation où les propriétés des données (volume, vitesse d'arrivée, diversité, fiabilité, valeur métier) rendent les outils classiques insuffisants et obligent à repenser l'architecture logicielle. Un fichier de 2 millions de lignes tient encore très bien dans pandas sur un ordinateur portable. Un flux continu de 200 000 événements par seconde, issu de capteurs IoT et de transactions mobile money, ne tient plus dans une seule machine et ne se traite plus avec une simple boucle.
+
+Le cadre des 5 V permet de qualifier précisément ce basculement.
+
+| V | Définition | Exemple concret | Ordre de grandeur typique |
+| --- | --- | --- | --- |
+| Volume | Quantité totale de données à stocker et traiter | Historique d'appels détaillés d'un opérateur télécoms | Plusieurs téraoctets par jour |
+| Vélocité | Vitesse de production et de traitement des données | Transactions mobile money validées en temps réel | 5 000 à 200 000 événements par seconde |
+| Variété | Diversité des formats et des structures | Journaux serveurs, images, JSON d'API, tables SQL | Texte, binaire, tabulaire, graphe dans un même système |
+| Véracité | Niveau de confiance, qualité et cohérence | Capteurs IoT défaillants qui envoient des valeurs aberrantes | 0,1 % d'erreurs peut représenter des millions de lignes |
+| Valeur | Capacité à produire une décision utile | Détection de fraude sur paiements mobiles | Gain mesurable : pertes évitées, revenus additionnels |
+
+<Callout type="info">
+
+Le Big Data commence quand au moins un de ces V met en échec une architecture classique. Un volume modéré mais arrivant en continu (vélocité forte) relève déjà du Big Data, tout comme un volume moyen mais extrêmement hétérogène (variété forte).
+
+</Callout>
+
+Dans les télécommunications, un enregistreur d'appels produit des milliards d'enregistrements par mois. En fintech, une plateforme de paiement mobile doit autoriser ou refuser une transaction en quelques millisecondes tout en historisant chaque événement pour l'audit. Sur les réseaux sociaux, les messages, images et vidéos combinent volume massif et variété forte. L'IoT industriel ajoute des flux de capteurs continus qui exigent un traitement proche du temps réel.
+
+## Limites physiques d'un serveur unique
+
+Avant de distribuer, il faut comprendre pourquoi une seule machine atteint un plafond. Quatre ressources bornent toute architecture monomachine.
+
+### Mémoire vive
+
+La mémoire vive (RAM) est l'espace de travail du processeur. Un DataFrame pandas charge ses colonnes en RAM. Un tableau de 50 Go ne peut pas tenir dans une machine de 16 Go : le système commence à paginer sur le disque (swap) et les calculs deviennent des dizaines de fois plus lents, voire échouent avec une erreur de mémoire.
+
+```python title="limites_memoire.py"
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(42)
+n = 200_000
+df = pd.DataFrame({
+    "id_client": np.arange(n, dtype=np.int64),
+    "montant": rng.normal(15000, 4000, size=n),
+    "categorie": rng.choice(["data", "voix", "sms", "bundle"], size=n),
+})
+
+usage = df.memory_usage(deep=True)
+total_mo = usage.sum() / (1024 ** 2)
+print("Empreinte mémoire par colonne (Mo) :")
+for col, octets in usage.items():
+    print(f"  {col:12s} : {octets / (1024**2):6.2f} Mo")
+print(f"Total : {total_mo:.2f} Mo pour {len(df):,} lignes".replace(",", " "))
+print(f"Projection linéaire pour 50 millions de lignes : {total_mo * 250:.0f} Mo")
+```
+
+Cet exemple montre la projection mémoire : un jeu qui semble anodin à 200 000 lignes devient ingérable quand on le multiplie par 250. La RAM est rapide (de l'ordre de 100 nanosecondes d'accès) mais chère et limitée en capacité.
+
+### Stockage et disque
+
+Un disque SSD offre une latence de l'ordre de 100 microsecondes et un débit de 500 Mo/s à 3 Go/s. Un disque magnétique est encore plus lent. La RAM reste environ 1000 fois plus rapide en latence. Lire 1 To depuis un disque local prend plusieurs minutes, et le faire plusieurs fois par jour devient un goulot d'étranglement majeur.
+
+### Bande passante réseau
+
+Dans un centre de données, la bande passante entre machines (10 à 100 Gbit/s) est souvent plus précieuse que le disque local. Déplacer 10 To sur un lien à 10 Gbit/s prend plus de deux heures, sans compter la contention avec les autres flux. C'est pourquoi les architectures Big Data évitent les copies inutiles.
+
+### CPU et parallélisme
+
+Un cœur CPU moderne traite une instruction très vite, mais un seul cœur ne suffit plus. Une machine à 16 cœurs peut traiter 16 partitions en parallèle, à condition que le logiciel soit conçu pour cela. Le modèle classique « une boucle Python sur un seul cœur » gaspille la puissance disponible.
+
+<Callout type="tip">
+
+Règle d'or du Big Data : déplacer le calcul vers la donnée plutôt que déplacer la donnée vers le calcul. On envoie un petit programme sur chaque machine qui possède déjà un morceau des données, au lieu de rapatrier des téraoctets sur une seule machine.
+
+</Callout>
+
+## Stockage distribué avec HDFS
+
+HDFS (Hadoop Distributed File System) est le système de fichiers distribué historique de l'écosystème Hadoop. Il découpe un gros fichier en blocs, les répartit sur plusieurs machines et les réplique pour survivre aux pannes.
+
+### Blocs et réplication
+
+Un fichier volumineux est découpé en blocs de 128 Mo par défaut dans les versions modernes de Hadoop (64 Mo dans les versions anciennes). Chaque bloc est répliqué, avec un facteur de réplication de 3 par défaut : une copie sur un nœud, une deuxième sur un autre nœud du même rack, une troisième sur un nœud d'un autre rack. Cette stratégie équilibre tolérance aux pannes et localité réseau.
+
+### Rôles des nœuds
+
+| Composant | Rôle principal | Ce qu'il stocke |
+| --- | --- | --- |
+| NameNode | Chef d'orchestre des métadonnées | Arborescence des fichiers, noms, permissions, emplacement de chaque bloc |
+| DataNode | Stockage physique | Blocs réels sur ses disques locaux, sert les lectures et écritures |
+| Secondary NameNode | Point de contrôle | Fusion périodique du journal d'éditions et de l'image du système de fichiers |
+
+Le NameNode ne stocke pas le contenu des fichiers, seulement leurs métadonnées. Quand un client veut lire un fichier, il interroge le NameNode pour connaître la liste des blocs et leurs DataNodes, puis lit directement les blocs auprès des DataNodes.
+
+<Callout type="warn">
+
+Le Secondary NameNode n'est pas une sauvegarde automatique à chaud du NameNode. Son rôle est de compacter le journal d'éditions (edit log) avec l'image (fsimage) pour accélérer le redémarrage du NameNode. Une vraie haute disponibilité nécessite une configuration NameNode actif / NameNode de secours avec partage de journal.
+
+</Callout>
+
+### Scénario de panne
+
+Imaginons un cluster de 6 DataNodes avec un facteur de réplication de 3. Le DataNode 4 tombe en panne à 03h00. Le NameNode détecte l'absence de signaux de vie (heartbeats). Il identifie tous les blocs dont une réplique se trouvait sur le DataNode 4 et ordonne aux autres DataNodes de recopier ces blocs pour revenir à 3 répliques. Les lectures continuent sans interruption car au moins deux autres copies existent. C'est la tolérance aux pannes par réplication.
+
+## Gestion des ressources avec YARN
+
+YARN (Yet Another Resource Negotiator) sépare la gestion des ressources du calcul. Il permet à plusieurs moteurs (MapReduce, Spark, Tez) de partager le même cluster.
+
+| Composant | Rôle | Responsabilité clé |
+| --- | --- | --- |
+| ResourceManager | Autorité globale du cluster | Arbitre les ressources entre applications |
+| NodeManager | Agent sur chaque machine | Surveille les conteneurs et rapporte l'état au ResourceManager |
+| ApplicationMaster | Un par application | Négocie les ressources et coordonne les tâches de son application |
+| Conteneur | Unité d'allocation | Paquet de CPU et de RAM accordé à une tâche |
+
+Le cycle typique est le suivant : un client soumet une application au ResourceManager, un ApplicationMaster est lancé dans un conteneur, puis il demande d'autres conteneurs aux NodeManagers pour exécuter les tâches.
+
+## Le paradigme MapReduce
+
+MapReduce est un modèle de calcul distribué en deux grandes phases. Il a été popularisé par Google puis implémenté dans Hadoop.
+
+### Les phases
+
+1. **Map** : chaque bloc de données est traité indépendamment par une fonction qui émet des couples clé / valeur.
+2. **Mélange et tri** (`Shuffle` en vocabulaire Hadoop) : le framework regroupe toutes les valeurs qui partagent la même clé et les achemine vers le même réducteur.
+3. **Reduce** : une fonction agrège les valeurs de chaque clé pour produire le résultat final.
+
+Un **combiner** peut jouer le rôle de mini réducteur local juste après le Map pour réduire le volume transféré pendant la phase de mélange. Le **partitionnement** décide quel réducteur recevra quelle clé.
+
+### Exemple fil rouge : Word Count en Python pur
+
+Le classique comptage de mots illustre parfaitement le modèle. On va d'abord simuler les trois étapes de façon explicite, puis comparer avec une approche vectorisée.
+
+```python title="wordcount_mapreduce.py"
+from collections import Counter
+
+corpus = [
+    "le mobile money facilite les paiements",
+    "les paiements mobiles sont rapides et fiables",
+    "la fraude mobile menace les paiements",
+    "les données massives aident a détecter la fraude",
+    "le big data aide les opérateurs télécoms",
+    "les opérateurs analysent les données mobiles",
+]
+
+# Étape 1 : Map (chaque ligne produit des couples (mot, 1))
+couples = []
+for ligne in corpus:
+    for mot in ligne.lower().split():
+        couples.append((mot, 1))
+print("=== Sortie Map (10 premiers couples) ===")
+print(couples[:10])
+
+# Étape 2 : Mélange et tri (groupement par clé)
+groupes = {}
+for cle, valeur in couples:
+    groupes.setdefault(cle, []).append(valeur)
+print("\n=== Groupement (3 clés exemples) ===")
+for cle in ["les", "paiements", "mobile"]:
+    print(f"{cle!r} -> {groupes[cle]}")
+
+# Étape 3 : Reduce (somme des valeurs par clé)
+resultat = {cle: sum(valeurs) for cle, valeurs in groupes.items()}
+top5 = sorted(resultat.items(), key=lambda x: x[1], reverse=True)[:5]
+print("\n=== Résultat Reduce (top 5) ===")
+for mot, compte in top5:
+    print(f"{mot:12s} : {compte}")
+```
+
+La version séquentielle rend visibles les trois étapes. En production, chaque ligne du corpus serait traitée par un Map différent sur un bloc HDFS distinct, puis les groupes seraient redistribués sur le réseau.
+
+```python title="wordcount_compact.py"
+from collections import Counter
+
+corpus = [
+    "le mobile money facilite les paiements",
+    "les paiements mobiles sont rapides et fiables",
+    "la fraude mobile menace les paiements",
+    "les données massives aident a détecter la fraude",
+    "le big data aide les opérateurs télécoms",
+    "les opérateurs analysent les données mobiles",
+]
+
+compteur = Counter(mot for ligne in corpus for mot in ligne.lower().split())
+print("Top 5 (version compacte) :")
+for mot, compte in compteur.most_common(5):
+    print(f"{mot:12s} : {compte}")
+```
+
+### Pourquoi MapReduce disque est plus lent que Spark en mémoire
+
+MapReduce écrit les résultats intermédiaires sur disque entre chaque étape. Sur un algorithme itératif (par exemple 20 itérations d'un algorithme de clustering), cela signifie 20 cycles complets de lecture et d'écriture disque. Spark conserve les jeux de données intermédiaires en mémoire vive sous forme d'un DAG (graphe acyclique dirigé) d'étapes et ne matérialise sur disque que lorsque c'est nécessaire. Le gain est souvent d'un facteur 10 à 100 sur les charges itératives.
+
+## Écosystème Hadoop et Big Data moderne
+
+Hadoop n'est qu'une brique parmi d'autres. L'écosystème moderne combine plusieurs outils spécialisés.
+
+| Composant | Rôle | Cas d'usage typique |
+| --- | --- | --- |
+| HDFS | Stockage distribué de fichiers | Stocker des téraoctets de journaux bruts |
+| YARN | Gestion des ressources du cluster | Partager un cluster entre Spark et Hive |
+| MapReduce | Calcul distribué batch sur disque | Traitements batch historiques |
+| Hive | Entrepôt SQL au dessus de HDFS | Requêtes analytiques SQL sur de grands volumes |
+| HBase | Base NoSQL orientée colonnes | Lecture et écriture rapides par clé de ligne |
+| ZooKeeper | Coordination distribuée | Élection de leader, verrous, configuration |
+| Sqoop | Transfert relationnel vers Hadoop | Importer une table MySQL vers HDFS |
+| Kafka | Bus de messages distribué en temps réel | Ingestion d'événements en flux continu |
+| Flink / Spark Streaming | Traitement de flux | Agrégations temps réel sur un flux Kafka |
+| S3 / MinIO | Stockage objet (data lake cloud) | Remplacer HDFS dans les architectures cloud modernes |
+
+### Focus sur Kafka
+
+Kafka organise les messages en **topics** (sujets). Chaque topic est découpé en **partitions** ordonnées et répliquées. Les **producteurs** écrivent des messages, les **consommateurs** les lisent en suivant un **offset** (position). Ce modèle découple totalement les producteurs des consommateurs et absorbe des débits très élevés.
+
+## Architectures décisionnelles et de données
+
+### ETL et ELT
+
+| Approche | Ordre des étapes | Quand l'utiliser |
+| --- | --- | --- |
+| ETL (Extract Transform Load) | Extraire, transformer, puis charger | Entrepôt classique avec schéma strict et ressources limitées côté cible |
+| ELT (Extract Load Transform) | Extraire, charger, puis transformer | Entrepôt cloud puissant (BigQuery, Snowflake) où la transformation s'exécute sur place |
+
+En ELT, on profite de la puissance du moteur cible pour transformer les données après chargement. Cela réduit la complexité des pipelines intermédiaires.
+
+### Batch, streaming et micro batch
+
+Le **batch** traite des lots de données à intervalle régulier (toutes les heures, chaque nuit). Le **streaming** traite chaque événement à l'arrivée, avec une latence de quelques millisecondes à quelques secondes. Le **micro batch** est un compromis : de très petits lots traités toutes les quelques secondes (approche historique de Spark Streaming).
+
+### Lambda et Kappa
+
+L'architecture **Lambda** combine deux couches : une couche batch (vérité complète mais lente) et une couche vitesse (résultats rapides mais approximatifs), fusionnées dans une couche de service. L'architecture **Kappa** simplifie en ne gardant qu'un flux unique rejoué depuis le log (Kafka) quand il faut recalculer.
+
+### Data Warehouse, Data Lake et Lakehouse
+
+| Architecture | Données | Schéma | Usage typique |
+| --- | --- | --- | --- |
+| Data Warehouse | Structurées, nettoyées | Schéma à l'écriture | BI, tableaux de bord, reporting financier |
+| Data Lake | Brutes, multiformats | Schéma à la lecture | Exploration, data science, archivage |
+| Lakehouse | Brutes et structurées | Hybride | Unifier BI et machine learning sur un même socle |
+
+Le Data Warehouse repose souvent sur une modélisation en étoile : une table de faits centrale entourée de tables de dimensions.
+
+Exemple fil rouge d'une boutique en ligne :
+
+- `fait_vente` : id_vente, date_id, client_id, produit_id, quantite, montant
+- `dim_client` : client_id, nom, ville, segment
+- `dim_produit` : produit_id, nom, categorie, prix
+- `dim_temps` : date_id, jour, mois, annee, trimestre
+
+Le Data Lake stocke tout (CSV, JSON, images, journaux) sans schéma imposé à l'écriture. Le Lakehouse ajoute des couches transactionnelles (Delta Lake, Apache Iceberg) qui apportent les garanties ACID (atomicité, cohérence, isolation, durabilité) directement sur les fichiers du lac.
+
+## Formats de stockage comparés
+
+Le choix du format a un impact direct sur le coût de stockage, la vitesse de lecture et la qualité des types.
+
+| Format | Organisation | Typage | Compression | Usage recommandé |
+| --- | --- | --- | --- | --- |
+| CSV | Ligne, texte | Aucun (tout est texte) | Faible | Échange simple, petits volumes |
+| JSON | Ligne, texte semi structuré | Implicite | Faible | API, événements, documents imbriqués |
+| Avro | Ligne, binaire | Schéma embarqué | Bonne | Ingestion de flux Kafka, évolution de schéma |
+| Parquet | Colonnaire, binaire | Schéma fort | Très bonne | Analytique, data lake, lecture par colonnes |
+| ORC | Colonnaire, binaire | Schéma fort | Très bonne | Écosystème Hive, entrepôt analytique |
+
+Le format Parquet stocke les valeurs colonne par colonne. Si une requête ne lit que 2 colonnes sur 20, Parquet ne lit physiquement que ces 2 colonnes. De plus, les valeurs d'une même colonne se ressemblent (beaucoup de répétitions) ce qui permet une compression très efficace (dictionnaire, run length).
+
+### Démonstration chiffrée avec Python
+
+```python title="formats_parquet_csv.py"
+import os
+import shutil
+import tempfile
+import time
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(42)
+n = 300_000
+villes = np.array(["Dakar", "Abidjan", "Lome", "Cotonou", "Bamako", "Ouaga"])
+canaux = np.array(["mobile_money", "carte", "cash", "virement"])
+
+df = pd.DataFrame({
+    "transaction_id": np.arange(n, dtype=np.int64),
+    "client_id": rng.integers(1, 50_000, size=n, dtype=np.int32),
+    "ville": rng.choice(villes, size=n),
+    "canal": rng.choice(canaux, size=n),
+    "montant": np.round(rng.lognormal(mean=9.5, sigma=0.6, size=n), 2),
+    "frais": np.round(rng.uniform(50, 1500, size=n), 2),
+    "succes": rng.choice([True, False], size=n, p=[0,97, 0,03]).tolist(),
+})
+
+tmpdir = tempfile.mkdtemp()
+try:
+    csv_path = os.path.join(tmpdir, "transactions.csv")
+    pq_path = os.path.join(tmpdir, "transactions.parquet")
+    df.to_csv(csv_path, index=False)
+    df.to_parquet(pq_path, index=False, engine="pyarrow", compression="snappy")
+
+    taille_csv = os.path.getsize(csv_path) / (1024 ** 2)
+    taille_pq = os.path.getsize(pq_path) / (1024 ** 2)
+    print(f"Taille CSV     : {taille_csv:8.2f} Mo")
+    print(f"Taille Parquet : {taille_pq:8.2f} Mo")
+    print(f"Gain           : {taille_csv / taille_pq:8.2f}x plus compact")
+
+    t0 = time.perf_counter()
+    _ = pd.read_csv(csv_path)
+    t_csv = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    lu_pq = pd.read_parquet(pq_path, columns=["ville", "montant"])
+    t_pq = time.perf_counter() - t0
+
+    print(f"Lecture CSV complet        : {t_csv:6.3f} s")
+    print(f"Lecture Parquet (2 cols)   : {t_pq:6.3f} s")
+    print(f"Colonnes lues en Parquet   : {list(lu_pq.columns)}")
+    print(f"Types préservés (montant)  : {lu_pq['montant'].dtype}")
+finally:
+    shutil.rmtree(tmpdir)
+```
+
+On observe deux avantages concrets : Parquet est nettement plus compact grâce à la compression par colonne, et la lecture de deux colonnes seulement est plus rapide car le moteur ne lit pas les autres colonnes sur le disque. Les types sont aussi préservés (un nombre reste un nombre), alors qu'un CSV perd cette information.
+
+## Pièges classiques et bonnes pratiques
+
+- Croire que Big Data signifie uniquement volume. La vélocité ou la variété suffisent à imposer une architecture distribuée.
+- Sous estimer le coût réseau. Déplacer les données coûte souvent plus cher que déplacer le code.
+- Utiliser CSV pour des analyses analytiques lourdes. Préférer Parquet pour le stockage analytique et Avro pour les flux d'événements.
+- Confondre le Secondary NameNode avec une sauvegarde. Il faut une vraie stratégie de haute disponibilité et de sauvegarde.
+- Oublier de définir un schéma et un propriétaire de données. Sans gouvernance, un Data Lake devient un marécage de données.
+
+<Callout type="warn">
+
+Ne copiez jamais un jeu de données massif sur votre poste « juste pour tester ». Filtrez, projetez les colonnes utiles et agrégez au plus près de la source. C'est la traduction concrète de la règle « déplacer le calcul vers la donnée ».
+
+</Callout>
+
+## Résumé du chapitre
+
+| Élément | Rôle | À retenir |
+| --- | --- | --- |
+| 5 V du Big Data | Qualifier un problème Big Data | Volume, Vélocité, Variété, Véracité, Valeur |
+| HDFS | Stockage distribué | Blocs de 128 Mo, réplication facteur 3, NameNode et DataNodes |
+| YARN | Gestion de ressources | ResourceManager, NodeManager, ApplicationMaster, conteneurs |
+| MapReduce | Calcul batch distribué | Map puis mélange et tri puis Reduce, écritures disque intermédiaires |
+| Kafka | Bus d'événements | Topics, partitions, offsets, producteurs et consommateurs |
+| Parquet | Format analytique colonnaire | Compression forte, lecture par projection de colonnes, types préservés |
+
+Points essentiels à retenir :
+
+- Le Big Data est un problème d'architecture avant d'être un problème de volume.
+- HDFS assure la tolérance aux pannes par réplication et YARN partage les ressources du cluster.
+- MapReduce a posé les bases mais Spark domine aujourd'hui les traitements itératifs grâce au calcul en mémoire.
+- Le choix du format (Parquet plutôt que CSV pour l'analytique) a un impact mesurable sur le coût et la vitesse.
+- Les architectures modernes combinent souvent stockage objet, format Parquet et moteur de calcul distribué.
+
+À la fin de ce chapitre, vous savez expliquer les 5 V, décrire le rôle de HDFS et YARN, dérouler un Word Count en MapReduce, et justifier le choix d'un format colonnaire avec des mesures réelles.
+
+## Exercices d'application
+
+<Exercise
+  n="1"
+  title="Qualifier un cas Big Data"
+  level="Échauffement"
+>
+
+Un opérateur mobile collecte chaque jour 2 téraoctets de journaux d'appels, reçoit 50 000 événements de recharge mobile money par seconde aux heures de pointe, stocke des enregistrements vocaux, des tickets texte et des tables SQL, et constate que 0,2 % des capteurs réseau envoient des valeurs aberrantes. Identifiez pour chaque phrase le V concerné et expliquez pourquoi une base unique sur un seul serveur ne suffit pas.
+
+</Exercise>
+
+<Solution>
+
+- 2 téraoctets par jour : **Volume**. Le stockage et la lecture dépassent rapidement la capacité d'un disque unique.
+- 50 000 événements par seconde : **Vélocité**. Il faut ingérer et traiter en flux continu, ce qu'une seule machine ne peut pas absorber de façon fiable.
+- Vocaux, tickets texte, tables SQL : **Variété**. Les formats hétérogènes imposent un stockage flexible (data lake) et des moteurs adaptés.
+- 0,2 % de valeurs aberrantes : **Véracité**. Sur des milliards de lignes, cela représente des millions d'erreurs à détecter et corriger.
+
+Une base unique ne suffit pas car la RAM, le disque, le CPU et la bande passante d'un seul serveur constituent des plafonds physiques. Il faut répartir le stockage et le calcul sur plusieurs machines.
+
+</Solution>
+
+<Exercise
+  n="2"
+  title="Simuler un MapReduce de comptage de visites"
+  level="Application"
+>
+
+Vous disposez d'une liste de pages visitées (chaînes). Écrivez un script Python qui applique explicitement les phases Map, mélange et tri, puis Reduce pour compter les visites par page, et affiche le top 3.
+
+</Exercise>
+
+<Solution>
+
+La démarche est identique au Word Count : émettre des couples (page, 1), regrouper par page, puis sommer.
+
+```python title="mapreduce_visites.py"
+visites = [
+    "accueil", "produits", "accueil", "paiement", "produits",
+    "accueil", "contact", "produits", "paiement", "accueil",
+    "produits", "contact", "accueil",
+]
+
+# Map
+couples = [(page, 1) for page in visites]
+print("Map (5 premiers) :", couples[:5])
+
+# Mélange et tri
+groupes = {}
+for cle, valeur in couples:
+    groupes.setdefault(cle, []).append(valeur)
+print("Groupes :", {k: v for k, v in groupes.items()})
+
+# Reduce
+resultat = {cle: sum(valeurs) for cle, valeurs in groupes.items()}
+top3 = sorted(resultat.items(), key=lambda x: x[1], reverse=True)[:3]
+print("Top 3 :")
+for page, total in top3:
+    print(f"  {page:10s} : {total}")
+```
+
+</Solution>
+
+<Exercise
+  n="3"
+  title="Comparer CSV et Parquet sur vos propres données"
+  level="Approfondissement"
+>
+
+Générez un DataFrame de 100 000 lignes avec une colonne catégorielle à faible cardinalité et deux colonnes numériques. Écrivez le en CSV puis en Parquet dans un dossier temporaire, comparez les tailles et la vitesse de lecture d'une seule colonne. Nettoyez le dossier en fin de script.
+
+</Exercise>
+
+<Solution>
+
+On reprend le pattern de la démonstration du chapitre en réduisant le volume pour que l'exécution reste rapide. Le point clé est la lecture par projection de colonnes en Parquet.
+
+```python title="exo_parquet.py"
+import os
+import shutil
+import tempfile
+import time
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(7)
+n = 100_000
+df = pd.DataFrame({
+    "region": rng.choice(["Nord", "Sud", "Est", "Ouest"], size=n),
+    "montant": np.round(rng.uniform(1000, 50000, size=n), 2),
+    "quantite": rng.integers(1, 20, size=n),
+})
+
+tmpdir = tempfile.mkdtemp()
+try:
+    csv_path = os.path.join(tmpdir, "ventes.csv")
+    pq_path = os.path.join(tmpdir, "ventes.parquet")
+    df.to_csv(csv_path, index=False)
+    df.to_parquet(pq_path, index=False, engine="pyarrow", compression="snappy")
+
+    print(f"CSV     : {os.path.getsize(csv_path) / 1024:8.1f} Ko")
+    print(f"Parquet : {os.path.getsize(pq_path) / 1024:8.1f} Ko")
+
+    t0 = time.perf_counter()
+    pd.read_csv(csv_path)
+    t_csv = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    col = pd.read_parquet(pq_path, columns=["montant"])
+    t_pq = time.perf_counter() - t0
+
+    print(f"Lecture CSV complet  : {t_csv:.4f} s")
+    print(f"Lecture Parquet 1 col: {t_pq:.4f} s")
+    print(f"Type montant         : {col['montant'].dtype}")
+finally:
+    shutil.rmtree(tmpdir)
+```
+
+On constate que Parquet est plus compact et que lire une seule colonne évite de parcourir tout le fichier. Sur des jeux de dizaines de millions de lignes, ce gain devient décisif.
+
+</Solution>

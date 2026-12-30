@@ -79,6 +79,15 @@ division = a / b        # 3.333... (toujours float)
 division_entiere = a // b  # 3 (int)
 reste = a % b           # 1
 puissance = a ** b      # 1000
+
+prix_cafe_fcfa = 500
+quantite = 2
+total_fcfa = prix_cafe_fcfa * quantite
+print(f"Deux cafés à Dakar : {total_fcfa} FCFA")
+```
+
+```output
+Deux cafés à Dakar : 1000 FCFA
 ```
 
 **Priorité des opérateurs** :
@@ -522,29 +531,7 @@ Le script doit demander :
 Affichez le résultat avec 2 décimales.
 </Exercise>
 
-<Solution>
-```python
-print("Convertisseur d'unités")
-print("1. Kilomètres → Miles")
-print("2. Celsius → Fahrenheit")
-print("3. Kilogrammes → Livres")
 
-choix = input("Choisissez une conversion (1-3) : ")
-valeur = float(input("Entrez la valeur : "))
-
-if choix == "1":
-    resultat = valeur * 0.621371
-    print(f"{valeur} km = {resultat:.2f} miles")
-elif choix == "2":
-    resultat = valeur * 9/5 + 32
-    print(f"{valeur}°C = {resultat:.2f}°F")
-elif choix == "3":
-    resultat = valeur * 2.20462
-    print(f"{valeur} kg = {resultat:.2f} livres")
-else:
-    print("Choix invalide")
-```
-</Solution>
 
 ## Livrable
 
@@ -584,3 +571,15 @@ Créez un convertisseur d'unités en Python. Le convertisseur doit inclure :
 - [Real Python - Numbers](https://realpython.com/python-numbers/) : Guide détaillé sur les nombres en Python.
 - [Real Python - Strings](https://realpython.com/python-strings/) : Guide complet sur les chaînes de caractères.
 - [Python Cheatsheet](https://www.pythoncheatsheet.org/) : Référence rapide des concepts Python.
+
+## Verifier les exercices sous Windows
+
+Enregistrez le script en UTF-8 dans le dossier du projet puis executez-le depuis PowerShell :
+
+```powershell
+Set-Location "$HOME\Documents\python-cours"
+py -m py_compile .\variables.py
+py .\variables.py
+```
+
+`py_compile` detecte les erreurs de syntaxe sans executer le programme. Si les accents sont incorrects, verifiez l'encodage du fichier dans la barre d'etat de VS Code et reenregistrez en UTF-8.

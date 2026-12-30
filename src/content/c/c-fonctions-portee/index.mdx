@@ -115,6 +115,57 @@ La factorielle déborde rapidement la capacité des types entiers. Dans un vrai 
 
 Un prototype peut être déclaré dans un fichier d'en-tête inclus par les fichiers clients. Les en-têtes décrivent l'interface publique et doivent protéger leurs inclusions répétées avec des gardes. L'implémentation reste dans un fichier `.c`, sujet étudié dans le module consacré aux modules.
 
+## Comprendre le contrat d'une fonction
+
+Une fonction est une unité nommée qui reçoit des données, effectue un travail et, éventuellement, renvoie un résultat. Son **contrat** précise les préconditions acceptées, le résultat promis et les effets de bord. Écrire ce contrat avant le corps rend les tests et la relecture plus simples.
+
+Exemple : une fonction qui calcule le prix TTC peut exiger un prix hors taxe positif et un taux compris entre 0 et 1. Elle renvoie une valeur, sans modifier l'écran ni une variable globale :
+
+```c
+double prix_ttc(double prix_ht, double taux)
+{
+    return prix_ht * (1.0 + taux);
+}
+```
+
+Pour `prix_ht = 10000.0` FCFA et `taux = 0.18`, le résultat attendu est `11800.0`. La fonction ne vérifie pas encore ses préconditions; le programme appelant doit les vérifier ou le contrat doit être renforcé.
+
+```output
+Prix TTC : 11800.00 FCFA
+```
+
+### Passage par valeur et modification
+
+En C, un paramètre ordinaire est une copie de la valeur. Modifier ce paramètre ne modifie pas la variable de l'appelant :
+
+```c
+void ajouter_un(int valeur)
+{
+    ++valeur;
+}
+```
+
+Après `int compteur = 3; ajouter_un(compteur);`, `compteur` vaut toujours 3. C'est un contre-exemple fréquent à l'idée que la fonction « voit directement » la variable d'origine.
+
+Pour permettre une modification, transmettre une adresse et documenter la validité du pointeur :
+
+```c
+void ajouter_un(int *valeur)
+{
+    if (valeur != NULL) {
+        ++(*valeur);
+    }
+}
+```
+
+L'appel `ajouter_un(&compteur);` transmet l'adresse du compteur. `*valeur` désigne alors l'objet situé à cette adresse. Le pointeur est vérifié avant d'être déréférencé.
+
+### Portée, durée de vie et récursivité
+
+La portée indique où un nom est visible; la durée de vie indique combien de temps l'objet existe. Une variable locale cesse d'exister à la sortie de sa fonction. Renvoyer son adresse crée un pointeur invalide : ne retournez jamais l'adresse d'une variable locale automatique.
+
+Une fonction récursive s'appelle elle-même et doit posséder un cas de base. Pour calculer une somme jusqu'à `n`, `n == 0` arrête la récursion et `n + somme_jusqu_a(n - 1)` réduit le problème. Sans réduction ou sans cas de base, l'appel s'empile jusqu'à épuiser la pile.
+
 ## Erreurs fréquentes
 
 **Oublier le prototype**
@@ -162,3 +213,9 @@ Une fonction peut valider les bornes, une autre calculer le résultat et une der
 ## Livrable
 
 Une bibliothèque de fonctions de calcul avec prototypes, contrats documentés et tests des cas limites.
+
+## Compiler et deboguer les fonctions sous Windows
+
+Compilez avec les avertissements actives pour reperer les prototypes absents et les types incompatibles : `gcc .\fonctions.c -std=c17 -Wall -Wextra -o .\fonctions.exe`. Lancez le programme avec `.\fonctions.exe` dans PowerShell.
+
+Dans VS Code, un point d'arret et `F5` permettent d'observer les parametres a l'entree de la fonction et les variables locales. Si plusieurs fichiers C sont utilises, passez tous les fichiers sources a GCC au lieu de lancer la compilation sur un seul fichier.

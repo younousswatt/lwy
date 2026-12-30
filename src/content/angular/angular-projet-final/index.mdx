@@ -82,6 +82,35 @@ Les commandes exactes de test dépendent de la configuration créée par Angular
 Un tableau de bord complet ne nécessite pas une architecture surdimensionnée. Commencez par les parcours utilisateur, puis introduisez une abstraction seulement lorsque plusieurs responsabilités ou écrans la justifient.
 </Callout>
 
+## Passer du besoin à une application vérifiable
+
+Un tableau de bord de bibliothèque doit répondre à des besoins explicites : consulter les livres, filtrer la liste, ouvrir le détail, ajouter un livre et expliquer une erreur de chargement. Chaque exigence doit avoir une preuve visible ou un test associé.
+
+### Définir les états avant le design
+
+Pour la liste, prévoyez au moins :
+
+| État | Affichage attendu | Action possible |
+| --- | --- | --- |
+| Chargement | Indicateur et texte compréhensible | Attendre |
+| Liste vide | Explication et invitation à ajouter | Ajouter un livre |
+| Résultat présent | Liste filtrable | Ouvrir un détail |
+| Erreur | Message précis et nouvelle tentative | Réessayer |
+
+Afficher une liste vide quand le réseau a échoué est un contre-exemple : l'utilisateur peut croire que la bibliothèque ne contient aucun livre.
+
+### Contrats entre les couches
+
+Le composant gère l'interaction; le service communique avec l'API; le modèle décrit les données. Un formulaire valide la saisie pour aider l'utilisateur, puis le service transmet un modèle explicite. L'API doit refaire les contrôles côté serveur.
+
+Avant chaque appel, définissez la forme de la requête et de la réponse, le statut d'erreur et l'effet sur l'écran. Ne laissez pas le template deviner le sens d'un `null` ambigu.
+
+### Vérification finale
+
+Testez la navigation directe vers une route, le rafraîchissement de la page, les identifiants absents, un formulaire invalide, une erreur API, une liste vide et un écran étroit. Une route qui fonctionne seulement après un clic depuis l'accueil n'est pas complète.
+
+Documentez les commandes d'installation et de lancement, les variables de configuration sans secrets et les limites connues. Le build réussi est une étape de livraison, pas le seul critère de qualité.
+
 ## Erreurs fréquentes
 
 **Faire dépendre toutes les pages d'un seul composant**

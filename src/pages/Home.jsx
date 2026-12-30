@@ -1,7 +1,5 @@
-import { ArrowRight } from 'lucide-react';
-import { Link } from 'react-router-dom';
 import { TRACKS } from '../data/tracks.js';
-import { MODULES } from '../data/modules.js';
+import { isModuleAvailable, MODULES } from '../data/modules.js';
 import Button from '../components/ui/Button.jsx';
 import FadeIn from '../components/ui/FadeIn.jsx';
 import TrackGrid from '../components/tracks/TrackGrid.jsx';
@@ -16,8 +14,9 @@ const steps = [
 
 export default function Home() {
   const availableTracks = TRACKS.filter((track) => track.status === 'available').length;
-  const totalModules = MODULES.length;
-  const totalWeeks = MODULES.reduce((acc, m) => {
+  const availableModules = MODULES.filter(isModuleAvailable);
+  const totalModules = availableModules.length;
+  const totalWeeks = availableModules.reduce((acc, m) => {
     const match = m.duration.match(/(\d+)/);
     return acc + (match ? parseInt(match[1], 10) : 0);
   }, 0);
@@ -26,7 +25,7 @@ export default function Home() {
     <>
       <section className="hero container">
         <FadeIn>
-          <p className="eyebrow">LWY — Learn With Yunus</p>
+          <p className="eyebrow">LWY, Learn With Yunus</p>
           <h1>Apprendre à programmer, <span className="accent-word">sérieusement.</span></h1>
           <p className="hero-copy">
             Algorithmique, programmation et développement : apprenez à raisonner, maîtrisez plusieurs langages et construisez des projets dont vous pouvez expliquer chaque choix.
@@ -37,7 +36,7 @@ export default function Home() {
             <li><strong>{totalWeeks}</strong><span>semaines de contenu</span></li>
           </ul>
           <div className="hero-actions">
-            <Button to="/parcours" icon={ArrowRight} iconPosition="right">Voir les parcours</Button>
+            <Button to="/parcours">Explorer les parcours</Button>
             <Button to="/a-propos" variant="ghost">À propos</Button>
           </div>
         </FadeIn>

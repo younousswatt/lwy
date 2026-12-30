@@ -128,6 +128,48 @@ Ne placez pas de mots de passe dans les fichiers de code commis au dépôt.
 Testez les fonctions avec des entrées et sorties simples avant de les connecter au HTML. Une fonction qui calcule sans accéder au navigateur ni à la base est plus facile à réutiliser.
 </Callout>
 
+## Lire le type et le flux d'exécution
+
+Une variable PHP associe un nom à une valeur. PHP est dynamiquement typé, mais cela ne signifie pas que les conversions implicites sont toujours adaptées au métier. Avec `declare(strict_types=1)`, les appels aux fonctions typées appliquent des règles plus strictes pour les types scalaires.
+
+```php
+declare(strict_types=1);
+
+function prixTtc(float $prixHt, float $taux): float
+{
+    if ($prixHt < 0 || $taux < 0 || $taux > 1) {
+        throw new InvalidArgumentException('Prix ou taux hors limites.');
+    }
+
+    return $prixHt * (1 + $taux);
+}
+```
+
+Le type de retour `float` fait partie du contrat. La validation vérifie les bornes métier; le type seul ne peut pas savoir si un taux de `8.0` est une erreur de saisie.
+
+```output
+prixTtc(10000, 0.18) = 11800
+```
+
+### Contre-exemple : prendre une chaîne numérique pour une entrée validée
+
+```php
+$quantite = $_POST['quantite'] ?? 0;
+$total = $quantite * 1500;
+```
+
+`$_POST` contient des données contrôlées par le client. Une valeur absente, mal formée ou hors plage ne devient pas valide parce que PHP arrive à la convertir. Vérifiez la présence, le format, la plage et l'autorisation avant le calcul.
+
+### Conditions et boucles comme règles métier
+
+Une branche `if` exprime une décision; une boucle exprime une répétition. N'utilisez pas directement une valeur externe comme condition sans clarifier son type : la vérité implicite des chaînes et tableaux PHP peut surprendre. Comparez avec une règle nommée, par exemple `$quantite > 0`.
+
+Une boucle doit avoir un état initial, une condition et une progression. Si l'indice n'est jamais augmenté, la boucle ne termine pas; si la borne est `<= count($articles)`, elle peut demander un indice inexistant, car les indices commencent à zéro.
+
+### Fonctions et portée
+
+Une fonction réduit la duplication et donne un nom à une opération. Les paramètres et le résultat forment son interface. Préférez un retour explicite aux variables globales : une fonction qui dépend d'un état caché est difficile à tester et à réutiliser.
+
 ## Erreurs fréquentes
 
 **Confondre `=` et `===`**

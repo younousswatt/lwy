@@ -1,0 +1,64 @@
+# Pipelines de nettoyage de données massives et qualité
+
+## Objectifs
+
+Ce chapitre transforme un nettoyage exploratoire en traitement vérifiable : contrat de schéma, contrôles explicites, journalisation, encodage et gestion des lignes invalides.
+
+## Définir un contrat de données
+
+Un pipeline doit préciser les colonnes attendues, les types, les clés, les valeurs admissibles et le traitement des erreurs. Détecter un problème tôt évite de publier des indicateurs calculés sur des données silencieusement dégradées.
+
+```python title="controle_schema.py"
+import pandas as pd
+
+schema = {"client_id": "int64", "montant": "float64", "region": "object"}
+df = pd.DataFrame({
+    "client_id": [101, 102, 102],
+    "montant": [12.5, 0.0, -3.0],
+    "region": ["Dakar", "Thiès", "Thiès"],
+})
+
+absentes = set(schema) - set(df.columns)
+assert not absentes, f"Colonnes absentes : {absentes}"
+df = df.astype(schema)
+df = df.drop_duplicates(subset="client_id", keep="last")
+df = df.loc[df["montant"] >= 0].copy()
+print(df.to_string(index=False))
+```
+
+```output
+ client_id  montant region
+       101     12.5  Dakar
+       102      0.0  Thiès
+```
+
+La conversion de type doit être une décision métier : `errors="coerce"` transforme une valeur incorrecte en valeur manquante, mais il faut ensuite compter et examiner ces conversions.
+
+## Encodage et traçabilité
+
+À l'import, documentez l'encodage, le séparateur, le fuseau horaire et le format des nombres. Lorsqu'une source est ambiguë, refusez ou mettez en quarantaine les lignes plutôt que de deviner silencieusement. Journalisez les volumes lus, conservés, rejetés et les raisons du rejet.
+
+```python title="lecture_et_comptage.py"
+import logging
+import pandas as pd
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+df = pd.read_csv("transactions.csv", encoding="utf-8", dtype={"client_id": "string"})
+invalides = df["montant"].isna() | (df["montant"] < 0)
+logging.info("lignes=%s rejetées=%s", len(df), int(invalides.sum()))
+propres = df.loc[~invalides].copy()
+```
+
+```output
+INFO lignes=1250 rejetées=7
+```
+
+Ne consignez pas de données personnelles dans les journaux. En production, les journaux décrivent le traitement, pas les valeurs sensibles.
+
+## Concevoir un pipeline fiable
+
+Rendez chaque étape déterministe et idempotente : retraiter le même lot ne doit pas créer de doublons. Conservez une zone brute immuable, une zone nettoyée et les métadonnées de qualité. Ajoutez des tests sur les cas limites : fichier vide, colonne absente, date invalide, doublon de clé et lot contenant uniquement des lignes rejetées.
+
+## Exercice
+
+Écrivez un validateur pour un fichier de commandes. Il doit contrôler le schéma, convertir la date, rejeter les montants négatifs et produire un résumé des lignes acceptées et rejetées.

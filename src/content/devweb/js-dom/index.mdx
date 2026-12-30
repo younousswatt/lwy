@@ -600,136 +600,7 @@ Créez une todo-list complète avec les fonctionnalités suivantes :
 Utilisez un tableau d'objets pour stocker les tâches. Chaque tâche doit avoir : id, texte, completed (boolean). La liste doit se mettre à jour automatiquement après chaque action.
 </Exercise>
 
-<Solution>
-```javascript
-// État initial
-let taches = JSON.parse(localStorage.getItem("taches")) || [];
 
-// Sélection des éléments
-const input = document.querySelector("#input");
-const boutonAjouter = document.querySelector("#ajouter");
-const liste = document.querySelector("#liste");
-
-// Fonction pour sauvegarder dans localStorage
-function sauvegarder() {
-  localStorage.setItem("taches", JSON.stringify(taches));
-}
-
-// Fonction pour afficher les tâches
-function afficherTaches() {
-  liste.innerHTML = "";
-  
-  taches.forEach((tache) => {
-    const li = document.createElement("li");
-    li.classList.add("tache");
-    if (tache.completed) {
-      li.classList.add("terminee");
-    }
-    
-    li.innerHTML = `
-      <span class="tache-texte">${tache.texte}</span>
-      <button class="supprimer">Supprimer</button>
-    `;
-    
-    liste.appendChild(li);
-  });
-}
-
-// Ajouter une tâche
-function ajouterTache() {
-  const texte = input.value.trim();
-  if (!texte) return;
-  
-  const tache = {
-    id: Date.now(),
-    texte,
-    completed: false,
-  };
-  
-  taches.push(tache);
-  sauvegarder();
-  afficherTaches();
-  input.value = "";
-}
-
-// Marquer comme terminée
-function toggleTache(id) {
-  const tache = taches.find((t) => t.id === id);
-  if (tache) {
-    tache.completed = !tache.completed;
-    sauvegarder();
-    afficherTaches();
-  }
-}
-
-// Supprimer une tâche
-function supprimerTache(id) {
-  taches = taches.filter((t) => t.id !== id);
-  sauvegarder();
-  afficherTaches();
-}
-
-// Écouteurs d'événements
-boutonAjouter.addEventListener("click", ajouterTache);
-
-liste.addEventListener("click", (event) => {
-  const bouton = event.target.closest(".supprimer");
-  const texte = event.target.closest(".tache-texte");
-  
-  if (bouton) {
-    const li = bouton.closest("li");
-    const id = parseInt(li.dataset.id);
-    supprimerTache(id);
-  }
-  
-  if (texte) {
-    const li = texte.closest("li");
-    const id = parseInt(li.dataset.id);
-    toggleTache(id);
-  }
-});
-
-// Initialisation
-afficherTaches();
-```
-
-HTML correspondant :
-```html
-<input type="text" id="input" placeholder="Nouvelle tâche">
-<button id="ajouter">Ajouter</button>
-<ul id="liste"></ul>
-
-<style>
-.tache {
-  padding: 8px 12px;
-  margin-bottom: 8px;
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.tache.terminee {
-  text-decoration: line-through;
-  opacity: 0.6;
-}
-
-.tache-texte {
-  cursor: pointer;
-}
-
-.supprimer {
-  padding: 4px 8px;
-  background-color: #ef4444;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-}
-</style>
-```
-</Solution>
 
 ## Livrable
 
@@ -776,3 +647,9 @@ Créez une todo-list fonctionnelle. La todo-list doit inclure :
 - [MDN - Event Delegation](https://davidwalsh.name/blog/2017/09/event-delegation-javascript/) : Article détaillé sur la délégation d'événements.
 - [JavaScript.info - Document Events](https://javascript.info/document-events) : Guide sur les événements du DOM avec exemples.
 - [DOM Enlightenment](https://domenlightenment.com/) : Livre complet sur le DOM, en anglais.
+
+## Tester le DOM sous Windows
+
+Le DOM necessite un navigateur. Ouvrez le dossier du projet dans VS Code, demarrez Live Server depuis `index.html`, puis ouvrez `F12 > Console`. Cliquez sur les controles de la page et observez les evenements. Si un message indique que l'element est `null`, verifiez l'orthographe de l'identifiant et que le script est charge apres le HTML ou avec `defer`.
+
+Pour chaque modification, enregistrez avec `Ctrl+S` et rechargez avec `Ctrl+R`. Gardez la console ouverte pour reperer les erreurs avant de poursuivre.

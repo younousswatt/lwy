@@ -36,9 +36,13 @@ Installez un seul outil au départ et suivez ses instructions officielles pour c
 
 int main(void)
 {
-    puts("Bonjour, monde !");
+    puts("Bonjour, Younouss Watt depuis Dakar !");
     return 0;
 }
+```
+
+```output
+Bonjour, Younouss Watt depuis Dakar !
 ```
 
 `#include` demande au préprocesseur de rendre disponibles les déclarations du fichier d'en-tête. `stdio.h` déclare notamment `puts`. `main` est le point d'entrée du programme. La valeur retournée indique son statut au système, où zéro désigne la réussite.
@@ -97,6 +101,55 @@ Examinez la première erreur signalée puis recompilé : les erreurs suivantes p
 Compilez fréquemment avec le niveau d'avertissements maximal adapté à votre compilateur. Un programme sans avertissement est plus facile à maintenir, mais doit encore être vérifié à l'exécution.
 </Callout>
 
+## Lire le cycle de compilation pas à pas
+
+Un fichier `.c` est un texte source; Windows ne sait pas l'exécuter directement. Le compilateur transforme ce texte en instructions pour la machine, et l'éditeur de liens assemble le programme avec les bibliothèques nécessaires. Le résultat est un exécutable, souvent un fichier `.exe` sous Windows.
+
+Dans PowerShell, placez-vous dans le dossier du projet puis demandez explicitement au compilateur de produire un exécutable :
+
+```powershell
+Set-Location "$HOME\Documents\cours-c\bonjour"
+gcc -std=c17 -Wall -Wextra -Wpedantic -g .\main.c -o .\bonjour.exe
+if ($LASTEXITCODE -eq 0) { .\bonjour.exe }
+```
+
+Chaque option a un rôle différent. `-std=c17` choisit les règles du langage, `-Wall -Wextra -Wpedantic` demande des diagnostics utiles, `-g` conserve les informations de débogage, et `-o` nomme le fichier produit. `if ($LASTEXITCODE -eq 0)` évite de lancer un ancien exécutable si la compilation a échoué.
+
+```output
+Bonjour, Dakar !
+```
+
+L'ordre du travail est donc : modifier le `.c`, compiler, lire les avertissements, corriger, puis exécuter. Un avertissement n'est pas forcément une erreur de compilation, mais c'est souvent le premier indice d'un bug.
+
+### Contre-exemple : croire qu'un ancien exécutable est à jour
+
+Supposons que `bonjour.exe` affiche encore « Bonjour » alors que le code source a été modifié. Si la dernière compilation a échoué, Windows peut toujours lancer le fichier `.exe` produit précédemment. C'est pour cela qu'il faut vérifier le code de retour du compilateur avant l'exécution, et regarder l'heure de modification du fichier produit.
+
+Une compilation sans message n'est pas non plus une preuve que le programme est correct : elle prouve uniquement que le compilateur a accepté le programme. Une boucle peut encore ne jamais se terminer, et un calcul peut donner une valeur incorrecte.
+
+### Séparer diagnostic et résultat
+
+Utilisez `stderr` pour les erreurs et `stdout` pour le résultat attendu. Cette séparation devient utile quand on enregistre la sortie dans un fichier ou qu'un autre outil consomme le programme :
+
+```c
+#include <stdio.h>
+
+int main(void)
+{
+    FILE *fichier = fopen("notes.txt", "r");
+    if (fichier == NULL) {
+        fputs("Impossible d'ouvrir notes.txt\n", stderr);
+        return 1;
+    }
+
+    puts("Fichier ouvert.");
+    fclose(fichier);
+    return 0;
+}
+```
+
+`fopen` peut échouer si le fichier n'existe pas, si le chemin est erroné ou si l'accès est refusé. Continuer sans vérifier `fichier` ferait utiliser un pointeur nul. Toujours écrire le chemin attendu dans le message d'erreur, mais ne pas masquer l'échec par une valeur inventée.
+
 ## Erreurs fréquentes
 
 **Oublier l'en-tête**
@@ -144,3 +197,27 @@ Le compilateur retourne un échec et ne produit pas nécessairement un nouvel ex
 ## Livrable
 
 Un programme C compilé en C17 avec avertissements activés, qui affiche un message, lit une entrée bornée et traite explicitement l'échec de lecture.
+
+## Compiler en C sous Windows
+
+Pour installer GCC sous Windows, installez MSYS2 depuis PowerShell :
+
+```powershell
+winget install --id MSYS2.MSYS2 --exact
+```
+
+Dans le menu Demarrer, ouvrez **MSYS2 UCRT64** et installez GCC :
+
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc
+```
+
+Ajoutez `C:\msys64\ucrt64\bin` au `PATH` utilisateur dans les parametres Windows, puis redemarrez VS Code et verifiez que le compilateur est disponible :
+
+```powershell
+gcc --version
+gcc .\main.c -std=c17 -Wall -Wextra -o .\main.exe
+if ($LASTEXITCODE -eq 0) { .\main.exe }
+```
+
+Si `gcc` n'est pas reconnu, ajoutez le dossier `bin` du compilateur au `PATH` utilisateur puis redemarrez VS Code. Avec MSVC, utilisez **Developer PowerShell for Visual Studio**; `cl` n'est pas disponible dans un PowerShell ordinaire tant que l'environnement Visual Studio n'est pas charge.

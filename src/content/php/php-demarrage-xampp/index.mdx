@@ -107,6 +107,42 @@ MySQL doit être démarré séparément d'Apache depuis le panneau XAMPP. phpMyA
 Le mot de passe vide du compte MySQL `root` peut être présent dans certaines installations locales de XAMPP. Cela ne convient qu'à un environnement isolé et temporaire. N'utilisez jamais cette configuration pour un serveur exposé au réseau ou en production.
 </Callout>
 
+## Suivre une requête du navigateur à PHP
+
+Quand le navigateur ouvre `http://localhost/bibliotheque/`, Apache associe l'URL à un dossier sous `htdocs`. Apache transmet ensuite `index.php` à l'interpréteur PHP. PHP exécute le fichier et produit une réponse; le navigateur reçoit le HTML final, pas le code PHP source.
+
+Cette frontière explique pourquoi un `echo` PHP apparaît dans la page, alors que le code entre `<?php ... ?>` n'est pas envoyé. Elle explique aussi pourquoi double-cliquer sur `index.php` ne suffit pas : une URL `file://` ne passe ni par Apache ni par l'interpréteur.
+
+### Décomposer un script mixte
+
+```php
+<?php
+declare(strict_types=1);
+$nom = 'Awa';
+?>
+<main>
+    <h1>Bonjour <?= htmlspecialchars($nom, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></h1>
+</main>
+```
+
+Le bloc PHP prépare une valeur côté serveur; le HTML décrit la structure de réponse; `<?= ... ?>` insère une expression; `htmlspecialchars` encode les caractères qui auraient une signification HTML. La conversion doit être adaptée au contexte de sortie : HTML, attribut, URL et JavaScript n'ont pas exactement les mêmes règles.
+
+```output
+Bonjour Awa
+```
+
+### Contre-exemple : confondre affichage et protection
+
+```php
+echo '<h1>' . $nom . '</h1>';
+```
+
+Si `$nom` vient d'un formulaire, une valeur contenant du balisage peut être interprétée par le navigateur. L'affichage « marche » pour un nom simple, mais le code ne respecte pas le contrat de sécurité. Validez la valeur selon le besoin métier puis échappez-la au moment de la sortie.
+
+### Distinguer environnement local et production
+
+En local, les erreurs aident à apprendre et à diagnostiquer. En production, elles doivent être journalisées côté serveur, sans afficher chemins, requêtes ni configuration au visiteur. Une page accessible uniquement par `localhost` reste un environnement de développement; n'exposez pas XAMPP publiquement avec ses réglages par défaut.
+
 ## Erreurs fréquentes
 
 **Ouvrir un fichier PHP avec `file://`**

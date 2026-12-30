@@ -1,0 +1,415 @@
+# Pandas : sélection, filtrage et transformation de colonnes
+
+## Objectifs pédagogiques
+
+- Distinguer l'extraction d'une `Series` par `df['colonne']` de l'extraction d'un `DataFrame` par `df[['colonne']]`.
+- Choisir entre `loc` et `iloc` en maîtrisant l'inclusivité des tranches et les pièges des index non uniques.
+- Composer des masques booléens fiables avec les opérateurs logiques, `.isin`, `.between` et les méthodes de chaînes de caractères.
+- Filtrer sur des dates et rédiger des requêtes lisibles avec `query`, y compris sur des colonnes contenant des espaces.
+- Créer et transformer des colonnes avec `np.where`, `np.select`, `assign`, `apply` et `map` en respectant les contraintes de performance.
+- Convertir des types, renommer des colonnes, trier et classer les lignes sans déclencher de `SettingWithCopyWarning`.
+
+## Prérequis
+
+Vous avez assimilé les structures `Series` et `DataFrame`, l'index, l'alignement automatique et l'importation de fichiers dans le module « Pandas : Series, DataFrame et importation de fichiers ». Vous connaissez également les tableaux NumPy, les masques booléens et la vectorisation abordés dans « NumPy : indexation, découpage et masques » et « NumPy : vectorisation, broadcasting et algèbre linéaire ». Les exemples utilisent des jeux de ventes en mémoire, sans dépendance à un fichier externe.
+
+## Sélection de colonnes : Series ou DataFrame
+
+La forme la plus simple de sélection est `df['ville']`. Le résultat est une `Series` : elle possède un `.name` égal à `'ville'`, un index identique à celui du `DataFrame`, et elle accepte directement les opérations de chaînes de caractères ou de statistiques. En revanche, `df[['ville']]` passe une liste de noms et renvoie un `DataFrame` d'une seule colonne. Cette distinction est structurante : une `Series` ne dispose pas de l'attribut `columns`, et certaines méthodes comme `sort_values` ou `drop` n'ont pas exactement la même signature selon le type retourné.
+
+```python title="selection_colonnes.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Paris", "Abidjan"],
+    "ca": [4200, 2750, 5100, 1800],
+    "quantite": [42, 28, 51, 21],
+})
+serie_ville = ventes["ville"]
+frame_ville = ventes[["ville"]]
+multi = ventes[["ville", "ca"]]
+
+print("Type de df['ville'] :", type(serie_ville).__name__, "| name :", serie_ville.name)
+print("Type de df[['ville']] :", type(frame_ville).__name__, "| shape :", frame_ville.shape)
+print(multi.head(2).to_string(index=False))
+```
+
+Pour sélectionner plusieurs colonnes par liste, l'ordre de la liste impose l'ordre des colonnes du résultat : `df[['ca', 'ville']]` réorganise la table. Le filtrage par type est également possible avec `df.select_dtypes(include='number')` ou `df.select_dtypes(include='object')`, utile avant d'appliquer un calcul statistique ou un nettoyage texte à un sous ensemble homogène de colonnes.
+
+## loc et iloc : étiquettes, positions et tranches
+
+`loc` sélectionne par **étiquettes** et `iloc` par **positions entières**. Les deux acceptent deux arguments séparés par une virgule : `df.loc[lignes, colonnes]` et `df.iloc[lignes, colonnes]`. Le symbole `:` signifie « toutes les lignes » ou « toutes les colonnes » selon sa position. La différence la plus piégeuse concerne les tranches : une tranche `loc` inclut la borne finale, alors qu'une tranche `iloc` l'exclut, exactement comme une liste Python.
+
+| Opération | `loc` par étiquette | `iloc` par position | Résultat |
+| --- | --- | --- | --- |
+| Ligne unique | `df.loc['Dakar']` | `df.iloc[0]` | `Series` des colonnes |
+| Lignes et colonnes | `df.loc[['Dakar', 'Paris'], ['ville', 'ca']]` | `df.iloc[[0, 2], [0, 1]]` | `DataFrame` |
+| Tranche de lignes | `df.loc['Dakar':'Paris']` | `df.iloc[0:3]` | Bornes inclusives avec `loc`, exclusives avec `iloc` |
+| Toutes les lignes, une colonne | `df.loc[:, 'ca']` | `df.iloc[:, 1]` | `Series` |
+| Cellule unique | `df.loc['Dakar', 'ca']` | `df.iloc[0, 1]` | Valeur scalaire |
+
+```python title="loc_iloc.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Paris"],
+    "ca": [4200, 2750, 1300, 5100],
+}, index=["T1", "T2", "T3", "T4"])
+
+print("loc T1 à T3 inclus :", ventes.loc["T1":"T3", "ville"].tolist())
+print("iloc 0 à 3 exclus :", ventes.iloc[0:3]["ville"].tolist())
+print("Cellule par loc :", ventes.loc["T2", "ca"])
+print("Cellule par iloc :", ventes.iloc[1, 1])
+```
+
+Le piège des index non uniques survient lorsqu'un `DataFrame` conserve des étiquettes dupliquées après un `concat` ou un filtrage sans `reset_index`. Dans ce cas, `df.loc['T2']` renvoie un `DataFrame` contenant toutes les lignes portant cette étiquette, et non une `Series`, ce qui peut faire échouer une opération ultérieure qui attendait une valeur unique. Deux remèdes existent : réinitialiser l'index avec `df.reset_index(drop=True)` dès que l'identifiant de ligne n'est pas métier, ou vérifier `df.index.is_unique` avant de chaîner des accès `loc`.
+
+<Callout type="warn">
+
+Avec `loc`, la borne de fin d'une tranche est incluse : `ventes.loc['T1':'T3']` renvoie trois lignes. Avec `iloc`, `ventes.iloc[0:3]` renvoie également trois lignes, mais la borne 3 est exclue. Sur un index de dates, confondre les deux produit des fenêtres temporelles décalées d'une période.
+
+</Callout>
+
+## Filtrage conditionnel et expressions de requête
+
+Un masque booléen est une `Series` de `True` et `False` alignée sur l'index du `DataFrame`. L'écriture `ventes[ventes['ca'] > 3000]` conserve uniquement les lignes pour lesquelles le masque vaut `True`. Pour combiner plusieurs conditions, les opérateurs Python `and`, `or` et `not` ne fonctionnent pas sur des `Series` : Pandas impose les opérateurs bit à bit `&`, `|` et `~`, et **chaque condition doit être entourée de parenthèses**, car ces opérateurs ont une priorité plus élevée que les comparaisons.
+
+```python title="filtrage_compose.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Paris", "Abidjan"],
+    "region": ["Ouest", "Ouest", "Nord", "Europe", "Ouest"],
+    "ca": [4200, 2750, 1300, 5100, 1800],
+    "date": pd.to_datetime(["2026-01-05", "2026-02-11", "2026-01-19",
+                            "2026-03-02", "2026-02-20"]),
+})
+masque = (ventes["ca"] >= 1800) & (ventes["region"] == "Ouest")
+print("Ventes Ouest supérieures à 1800 :")
+print(ventes[masque][["ville", "ca"]].to_string(index=False))
+print("Hors Ouest :", ventes[~ventes["region"].isin(["Ouest"])]["ville"].tolist())
+print("Janvier ou mars :", ventes[ventes["date"].dt.month.isin([1, 3])]["ville"].tolist())
+```
+
+Les méthodes de filtrage spécialisées remplacent avantageusement des combinaisons verbeuses. `.isin([...])` teste l'appartenance à une collection, `.between(bas, haut, inclusive='both')` sélectionne un intervalle, et les accesseurs `.str` et `.dt` exposent des prédicats sur le texte et les dates. Pour `.str.contains`, le paramètre `na=False` est essentiel : sans lui, une cellule manquante produit `NaN` dans le masque et lève une `ValueError` lors de l'indexation.
+
+```python title="filtres_specifiques.py"
+import pandas as pd
+
+clients = pd.DataFrame({
+    "nom": ["Awa Diop", "Jean Moreau", "Aminata Fall", "Kofi Yao", None],
+    "ville": ["Saint Louis", "Paris", "Dakar", "Abidjan", "Thiès"],
+    "ca": [1300, 5100, 4200, 1800, 2750],
+    "date": pd.to_datetime(["2026-01-05", "2026-02-11", "2026-01-19",
+                            "2026-03-02", "2026-02-20"]),
+})
+print("Intervalle :", clients[clients["ca"].between(1800, 4200)]["ville"].tolist())
+print("Préfixe A :", clients[clients["nom"].str.startswith("A", na=False)]["ville"].tolist())
+print("Contient oa :", clients[clients["nom"].str.contains("oa", case=False, na=False)]["ville"].tolist())
+print("Année 2026 :", clients[clients["date"].dt.year == 2026].shape[0])
+```
+
+La méthode `query` offre une syntaxe proche du SQL et évite de répéter le nom du `DataFrame` dans chaque condition. Une variable Python externe est injectée avec le préfixe `@`, et une colonne dont le nom contient des espaces ou des caractères spéciaux est entourée d'accents graves **à l'intérieur de la chaîne de requête**, comme dans l'exemple ci dessous.
+
+```python title="query.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Paris"],
+    "ca net": [4200, 2750, 1300, 5100],
+    "annee": [2026, 2026, 2025, 2026],
+})
+seuil = 3000
+selection = ventes.query("`ca net` > @seuil and annee == 2026")
+print(selection.to_string(index=False))
+print("Colonnes filtrées par motif :",
+      ventes.filter(like="ca").columns.tolist())
+print("Colonnes filtrées par regex :",
+      ventes.filter(regex="^(ville|annee)$").columns.tolist())
+```
+
+`DataFrame.filter` agit sur les noms de colonnes ou d'index, avec `like` pour une sous chaîne et `regex` pour une expression régulière. Il complète `query`, qui agit sur les valeurs des lignes.
+
+## Création et transformation de colonnes
+
+Affecter une nouvelle colonne `df['nouvelle'] = expression` calcule une opération vectorisée sur toute la colonne. Pour une logique conditionnelle à deux branches, `np.where(condition, si_vrai, si_faux)` est à la fois concis et rapide. Pour trois branches ou plus, `np.select([cond1, cond2], [val1, val2], default=val_par_defaut)` évite d'imbriquer des `np.where` illisibles. L'affectation partielle `df.loc[masque, 'colonne'] = valeur` ne modifie que les lignes sélectionnées ; les autres conservent leur valeur initiale ou `NaN`.
+
+```python title="creation_colonnes.py"
+import numpy as np
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Paris", "Abidjan"],
+    "ca": [4200, 2750, 1300, 5100, 1800],
+})
+ventes["tva"] = ventes["ca"] * 0.18
+ventes["segment"] = np.where(ventes["ca"] >= 4000, "Grand compte", "Standard")
+ventes["classe"] = np.select(
+    [ventes["ca"] >= 4000, ventes["ca"] >= 2000],
+    ["Élevé", "Moyen"],
+    default="Faible",
+)
+ventes.loc[ventes["ville"] == "Dakar", "segment"] = "Grand compte prioritaire"
+print(ventes[["ville", "ca", "segment", "classe"]].to_string(index=False))
+```
+
+La méthode `assign` permet de chaîner des créations de colonnes sans muter le `DataFrame` d'origine. Elle renvoie une nouvelle table, ce qui convient aux pipelines fonctionnels et réduit les effets de bord. Chaque argument peut être une valeur, une `Series` ou une fonction callable qui reçoit le `DataFrame` courant.
+
+```python title="assign_chaine.py"
+import pandas as pd
+
+ventes = pd.DataFrame({"ville": ["Dakar", "Thiès", "Paris"], "ca": [4200, 2750, 5100]})
+enrichi = (
+    ventes
+    .assign(tva=lambda d: d["ca"] * 0.18)
+    .assign(ca_ttc=lambda d: d["ca"] + d["tva"])
+)
+print("Table d'origine inchangée :", ventes.columns.tolist())
+print("Table enrichie :", enrichi.columns.tolist())
+print(enrichi.round(2).to_string(index=False))
+```
+
+Lorsque la transformation dépend de plusieurs colonnes ou d'une logique Python complexe, `.apply` intervient. Sur une colonne, `s.apply(fonction)` applique la fonction à chaque élément. Sur un `DataFrame` avec `axis=1`, la fonction reçoit chaque ligne sous forme de `Series`. Cette flexibilité a un coût : `.apply` exécute une boucle Python et ne bénéficie pas de la vectorisation NumPy. Sur un million de lignes, une expression vectorisée est souvent cinquante à cent fois plus rapide. On réserve donc `apply` aux calculs non vectorisables et on préfère une fonction nommée à une `lambda` dès que la logique dépasse une ligne.
+
+```python title="apply_et_map.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Paris"],
+    "ca": [4200, 2750, 5100],
+    "quantite": [42, 28, 51],
+})
+
+def panier_moyen(ligne):
+    return ligne["ca"] / ligne["quantite"]
+
+ventes["panier"] = ventes.apply(panier_moyen, axis=1).round(2)
+abreviations = {"Dakar": "DKR", "Thiès": "THI", "Paris": "PAR"}
+ventes["code"] = ventes["ville"].map(abreviations)
+ventes["ville"] = ventes["ville"].map(lambda s: s.strip().upper())
+print(ventes.to_string(index=False))
+```
+
+`.map` est dédié aux `Series` et accepte trois formes : un dictionnaire de correspondance, une `Series` dont l'index sert de table de correspondance, ou une fonction. C'est l'outil idéal pour traduire des libellés métier en codes. `.replace` complète l'arsenal pour corriger des valeurs ponctuelles : il accepte une valeur simple, une liste, un dictionnaire de correspondances par colonne ou `regex=True` pour remplacer un motif dans toutes les cellules texte.
+
+```python title="replace.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar ", "Thies", "Saint-Louis", "Abidjan"],
+    "statut": ["N/A", "OK", "OK", "annulé"],
+})
+ventes["statut"] = ventes["statut"].replace(["N/A", "annulé"], "Inconnu")
+ventes["ville"] = ventes["ville"].replace(
+    {"Dakar ": "Dakar", "Thies": "Thiès", "Saint-Louis": "Saint Louis"}
+)
+print(ventes.to_string(index=False))
+print("Remplacement regex :",
+      ventes["ville"].str.replace(r"\s+", " ", regex=True).tolist())
+```
+
+## Renommage, conversion de types et classement
+
+`.rename(columns=...)` et `.rename(index=...)` renomment sans modifier l'ordre ni les valeurs. La conversion de types repose sur `.astype`, assortie de précautions sur les chaînes : un code postal lu en entier se reconvertit en `str`, mais il faut d'abord remettre les zéros initiaux avec `str.zfill(5)` si l'information a déjà été perdue à la lecture. Pour un montant affiché comme `1 250,50 €`, on retire l'espace insécable et le symbole euro avant d'appeler `pd.to_numeric(..., errors='coerce')` : les valeurs non convertibles deviennent `NaN` au lieu de faire échouer le script.
+
+```python title="types_et_renommage.py"
+import pandas as pd
+
+factures = pd.DataFrame({
+    " Ville ": ["Dakar", "Thiès"],
+    "montant": ["1 250,50 €", "980,00 €"],
+    "code": [1000, 32000],
+})
+factures = factures.rename(columns={" Ville ": "ville"})
+factures["code"] = factures["code"].astype(str).str.zfill(5)
+nettoye = factures["montant"].str.replace(" €", "", regex=False)
+nettoye = nettoye.str.replace("\u00a0", "", regex=False).str.replace(",", ".")
+factures["montant"] = pd.to_numeric(nettoye, errors="coerce")
+print(factures.to_string(index=False))
+print(factures.dtypes.astype(str).to_dict())
+```
+
+Le classement s'effectue avec `sort_values`, qui accepte une ou plusieurs colonnes (`by=['region', 'ca']`), un booléen ou une liste pour `ascending`, et `na_position='first'` ou `'last'` pour placer les valeurs manquantes. `sort_index` trie selon les étiquettes de lignes. Pour extraire les plus grandes valeurs sans trier toute la table, `nlargest(n, 'colonne')` et `nsmallest(n, 'colonne')` sont plus directs. Enfin, `rank(method='average')` attribue un rang à chaque ligne ; les méthodes `'min'` et `'dense'` diffèrent sur le traitement des ex aequo.
+
+```python title="tri_et_rang.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Paris", "Abidjan", "Kaolack"],
+    "region": ["Ouest", "Ouest", "Nord", "Europe", "Ouest", "Centre"],
+    "ca": [4200, 2750, 1300, 5100, 2750, None],
+})
+triee = ventes.sort_values(
+    by=["region", "ca"], ascending=[True, False], na_position="last"
+)
+print(triee[["region", "ville", "ca"]].to_string(index=False))
+print("Top 2 :", ventes.nlargest(2, "ca")["ville"].tolist())
+print("Rangs denses :", ventes["ca"].rank(method="dense", ascending=False).tolist())
+```
+
+## Copies, vues et SettingWithCopyWarning
+
+Pandas ne garantit pas toujours si une sélection retourne une vue sur la mémoire d'origine ou une copie indépendante. Une chaîne du type `df[df['ca'] > 3000]['segment'] = 'Pro'` déclenche une `SettingWithCopyWarning` : l'affectation porte sur un objet temporaire dont on ignore s'il partage les données avec `df`, et la modification peut être silencieusement perdue. La règle unique à retenir est d'effectuer l'affectation en une seule opération avec `loc`, ou de matérialiser une copie explicite avant toute modification.
+
+```python title="copie_explicite.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Paris"],
+    "ca": [4200, 2750, 5100],
+})
+sous_ensemble = ventes[ventes["ca"] > 3000].copy()
+sous_ensemble["segment"] = "Grand compte"
+print("Sous ensemble modifié :")
+print(sous_ensemble.to_string(index=False))
+print("Colonnes de l'original :", ventes.columns.tolist())
+ventes.loc[ventes["ca"] > 3000, "segment"] = "Grand compte"
+print("Affectation directe par loc :", ventes["segment"].tolist())
+```
+
+| Situation | Code déconseillé | Code fiable |
+| --- | --- | --- |
+| Filtrer puis modifier | `df[df.ca > 3000]['seg'] = 'Pro'` | `df.loc[df['ca'] > 3000, 'seg'] = 'Pro'` |
+| Isoler une table de travail | `temp = df[df.ca > 3000]` | `temp = df[df['ca'] > 3000].copy()` |
+| Dupliquer avant modification | `copie = df` | `copie = df.copy()` |
+
+## Pièges classiques et bonnes pratiques
+
+- **Oublier les parenthèses dans un masque composé** : `(a > 1) & (b < 5)` est obligatoire ; sans parenthèses, Python applique `&` avant la comparaison et lève une erreur.
+- **Utiliser `and` ou `or` sur des `Series`** : ces opérateurs évaluent la vérité globale d'un objet et échouent ; employez `&`, `|` et `~`.
+- **Confondre `loc` et `iloc` sur une tranche** : la borne finale est incluse avec `loc` et exclue avec `iloc`.
+- **Négliger `na=False` dans `.str.contains`** : la moindre cellule vide fait échouer le filtrage.
+- **Abuser de `apply(axis=1)`** : sur de grands volumes, une expression vectorisée avec `np.where` ou `np.select` est sensiblement plus rapide.
+
+<Callout type="tip">
+
+Écrivez les conditions sur plusieurs lignes indentées entre parenthèses, puis nommez le masque avant de l'appliquer : `masque = (condition_a) & (condition_b)` suivi de `df[masque]`. Le code devient auto documenté, facile à déboguer et réutilisable pour compter les lignes retenues avec `masque.sum()`.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Méthode ou opérateur | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `df['col']`, `df[['col']]` | Extraire une `Series` ou un `DataFrame` | `ventes[['ville', 'ca']]` |
+| `loc`, `iloc` | Sélection par étiquette ou par position | `ventes.loc['T1':'T3', 'ca']` |
+| `&`, `|`, `~`, `.isin` | Composer des masques booléens | `(a >= 10) & (b.isin(['Ouest']))` |
+| `.between`, `.str.contains` | Filtrer par intervalle ou motif texte | `s.str.contains('oa', na=False)` |
+| `query`, `filter` | Requêter les lignes ou filtrer les colonnes | `df.query('ca > @seuil')` |
+| `np.where`, `np.select`, `assign` | Créer des colonnes calculées sans effet de bord | `df.assign(tva=lambda d: d.ca * 0.18)` |
+| `apply`, `map`, `replace` | Transformer valeurs et libellés | `df['ville'].map(abreviations)` |
+| `sort_values`, `nlargest`, `rank` | Ordonner et classer les observations | `df.sort_values(['region', 'ca'])` |
+
+Points essentiels à retenir :
+
+- Une liste de noms `df[['ville']]` conserve la structure `DataFrame`, alors que `df['ville']` renvoie une `Series` ; ce choix conditionne les méthodes disponibles ensuite.
+- `loc` inclut la borne finale d'une tranche, `iloc` l'exclut, et un index non unique rend `loc` ambigu.
+- Les masques composés exigent des parenthèses et les opérateurs `&`, `|`, `~` ; les requêtes `query` gagnent en lisibilité avec `@variable` et les accents graves pour les noms à espaces.
+- Pour modifier des lignes filtrées, utilisez toujours `df.loc[masque, 'colonne'] = ...` ou `.copy()` afin d'éviter toute `SettingWithCopyWarning`.
+
+Le livrable de ce chapitre est un **nettoyeur de colonnes métier** qui sélectionne les colonnes utiles, applique des filtres composés, crée des indicateurs calculés et produit un tableau trié prêt pour l'agrégation. À la fin de ce module, vous savez interroger et enrichir une table Pandas de façon expressive, reproductible et sans altération involontaire.
+
+## Exercices d'application
+
+<Exercise n="1" title="Filtrer des commandes avec masques composés" level="Échauffement">
+
+À partir d'un `DataFrame` de cinq commandes contenant `ville`, `region`, `ca` et `statut` (`Payée`, `En attente`, `Annulée`), sélectionnez les commandes de la région `Ouest` dont le montant est au moins 2000 et dont le statut n'est pas `Annulée`. Affichez le nombre de lignes retenues et le détail avec `loc` et `iloc` sur la première ligne.
+
+</Exercise>
+
+<Solution>
+
+Le masque combine `.isin`, une comparaison et une négation avec `~`, chaque condition étant parenthésée. L'affectation d'un nouveau masque facilite la lecture et le comptage.
+
+```python title="exercice_1.py"
+import pandas as pd
+
+commandes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Paris", "Abidjan"],
+    "region": ["Ouest", "Ouest", "Nord", "Europe", "Ouest"],
+    "ca": [4200, 2750, 1300, 5100, 1800],
+    "statut": ["Payée", "Annulée", "Payée", "Payée", "En attente"],
+})
+masque = (
+    commandes["region"].isin(["Ouest"])
+    & (commandes["ca"] >= 1800)
+    & ~(commandes["statut"] == "Annulée")
+)
+retenues = commandes[masque].copy()
+print("Lignes retenues :", len(retenues))
+print(retenues.to_string(index=False))
+print("Première ligne par iloc :", retenues.iloc[0].to_dict())
+```
+
+</Solution>
+
+<Exercise n="2" title="Enrichir et convertir des montants" level="Application">
+
+Créez un `DataFrame` avec les colonnes `code_postal` (entiers `1000`, `32000`, `75001`), `montant_texte` (`"1 250,50 €"`, `"980,00 €"`, `"2 100,75 €"`) et `quantite` (`42`, `28`, `51`). Renommez `montant_texte` en `montant`, convertissez les codes postaux en chaînes à cinq chiffres, nettoyez les montants en valeurs numériques flottantes, ajoutez la colonne `tva` égale à 18 % du montant et le `panier_moyen` par ligne avec `assign`. Affichez le résultat arrondi à deux décimales et ses `dtypes`.
+
+</Exercise>
+
+<Solution>
+
+Le nettoyage du texte précède `pd.to_numeric(errors='coerce')`, et `assign` chaîne les deux colonnes calculées sans modifier la table source.
+
+```python title="exercice_2.py"
+import pandas as pd
+
+factures = pd.DataFrame({
+    "code_postal": [1000, 32000, 75001],
+    "montant_texte": ["1 250,50 €", "980,00 €", "2 100,75 €"],
+    "quantite": [42, 28, 51],
+})
+factures = factures.rename(columns={"montant_texte": "montant"})
+factures["code_postal"] = factures["code_postal"].astype(str).str.zfill(5)
+texte = factures["montant"].str.replace(" €", "", regex=False)
+texte = texte.str.replace("\u00a0", "", regex=False).str.replace(",", ".")
+factures["montant"] = pd.to_numeric(texte, errors="coerce")
+enrichi = factures.assign(
+    tva=lambda d: d["montant"] * 0.18,
+    panier_moyen=lambda d: d["montant"] / d["quantite"],
+)
+print(enrichi.round(2).to_string(index=False))
+print(enrichi.dtypes.astype(str).to_dict())
+```
+
+</Solution>
+
+<Exercise n="3" title="Construire un classement régional reproductible" level="Approfondissement">
+
+Générez un `DataFrame` de huit lignes avec `ville`, `region`, `ca` et `date` sur deux mois de 2026, en incluant une valeur manquante dans `ca`. Créez une colonne `catégorie` par `np.select` selon trois seuils de chiffre d'affaires, filtrez l'année avec `query` en utilisant une variable externe `@annee_cible`, triez par `region` croissante puis `ca` décroissante avec `na_position='last'`, et ajoutez le rang dense décroissant au sein de chaque région avec `groupby(...).rank(...)`. Affichez le tableau final sans aucun avertissement.
+
+</Exercise>
+
+<Solution>
+
+`np.select` gère les trois seuils sans imbrication, `query` exploite `@annee_cible`, et `groupby('region')['ca'].rank(method='dense', ascending=False)` calcule un rang par région en laissant le `NaN` hors classement.
+
+```python title="exercice_3.py"
+import numpy as np
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Kaolack", "Saint Louis", "Paris", "Lyon", "Abidjan", "Bouaké"],
+    "region": ["Ouest", "Ouest", "Ouest", "Nord", "Europe", "Europe", "Ouest", "Centre"],
+    "ca": [4200, 2750, 1300, 1800, 5100, None, 1950, 2100],
+    "date": pd.to_datetime(["2026-01-05", "2026-02-11", "2026-01-19", "2026-02-02",
+                            "2026-03-02", "2026-03-12", "2026-01-22", "2026-02-20"]),
+})
+ventes["categorie"] = np.select(
+    [ventes["ca"] >= 4000, ventes["ca"] >= 2000],
+    ["Élevé", "Moyen"],
+    default="Faible",
+)
+annee_cible = 2026
+resultat = ventes.query("date.dt.year == @annee_cible")
+resultat = resultat.sort_values(
+    by=["region", "ca"], ascending=[True, False], na_position="last"
+).copy()
+resultat["rang_region"] = (
+    resultat.groupby("region")["ca"].rank(method="dense", ascending=False).astype("Int64")
+)
+print(resultat[["region", "ville", "ca", "categorie", "rang_region"]].to_string(index=False))
+```
+</Solution>

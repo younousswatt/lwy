@@ -1,0 +1,518 @@
+# K plus proches voisins et classification bayésienne
+
+## Objectifs pédagogiques
+
+- Expliquer le fonctionnement d'un apprentissage paresseux et distinguer mémorisation des données et estimation de paramètres.
+- Calculer à la main les distances euclidienne, de Manhattan et de Minkowski, puis les comparer aux résultats de scikit learn.
+- Analyser l'influence du nombre de voisins, de la pondération et de la mise à l'échelle sur la frontière de décision.
+- Évaluer l'impact de la dimension sur la proximité et choisir une structure d'indexation adaptée.
+- Dériver la règle de décision bayésienne et justifier l'hypothèse d'indépendance conditionnelle du classifieur naïf.
+- Implémenter GaussianNB et MultinomialNB, interpréter leurs paramètres appris et appliquer le lissage de Laplace.
+- Comparer KNN, Naive Bayes et régression logistique selon les contraintes métier et techniques.
+
+## Prérequis
+
+Ce chapitre suppose une maîtrise solide du langage Python, des tableaux NumPy, des DataFrames Pandas, de la visualisation Matplotlib ainsi que des notions de probabilité conditionnelle (probabilité a priori, vraisemblance, théorème de Bayes). Les chapitres précédents du parcours sur le prétraitement des données, la mise à l'échelle et les pipelines scikit learn sont mobilisés tout au long de la démonstration.
+
+## Le principe des K plus proches voisins
+
+Le classifieur des K plus proches voisins, souvent désigné par son acronyme anglais KNN, repose sur une idée d'une simplicité trompeuse : pour prédire la classe d'un nouvel individu, on regarde les K individus de l'ensemble d'entraînement qui lui ressemblent le plus, puis on organise un vote majoritaire. En régression, on remplace le vote par la moyenne des valeurs cibles des voisins (`KNeighborsRegressor`).
+
+Contrairement à la régression linéaire ou à la régression logistique, KNN est un **apprentissage paresseux** (lazy learning, ou apprentissage fondé sur les instances). L'appel à `fit` ne calcule aucun modèle global : il se contente de mémoriser la matrice `X_train` et les étiquettes `y_train`. Toute la charge computationnelle est déplacée vers la prédiction, où il faut parcourir les données stockées pour localiser les voisins.
+
+Le bloc suivant rend cette mémorisation tangible en inspectant l'attribut interne `_fit_X`, puis en prédisant une observation construite à la main.
+
+```python title="lazy_learning.py"
+import numpy as np
+from sklearn.neighbors import KNeighborsClassifier
+
+X_train = np.array([[0.0, 0.0], [0.2, 0.1], [5.0, 5.0], [5.2, 4.9]])
+y_train = np.array([0, 0, 1, 1])
+knn = KNeighborsClassifier(n_neighbors=3).fit(X_train, y_train)
+
+print("Donnees memorisees par _fit_X :")
+print(knn._fit_X)
+print("Etiquettes memorisees :", knn._y)
+print("Voisins de [0.3, 0.2] :", knn.kneighbors([[0.3, 0.2]], return_distance=False)[0])
+print("Classe predite :", knn.predict([[0.3, 0.2]])[0])
+```
+
+On observe que `_fit_X` contient exactement `X_train`. Cette propriété explique deux conséquences pratiques majeures : le temps d'entraînement est quasi nul, mais le coût mémoire croît linéairement avec le volume de données, ce qui devient critique sur des jeux de grande taille.
+
+## Mesurer la proximité : les distances
+
+La notion de « plus proche » dépend entièrement du choix d'une métrique. La famille de Minkowski généralise les distances usuelles : pour deux vecteurs `x` et `y` de dimension `d`, la norme de ordre `p` s'écrit `norme = (somme(|x_j - y_j| ** p)) ** (1 / p)`. Avec `p = 2`, on retrouve la distance euclidienne, qui correspond à la longueur du segment en ligne droite. Avec `p = 1`, on obtient la distance de Manhattan, qui compte les pas sur une grille de ville et dont la sensibilité aux valeurs aberrantes est plus faible car les écarts ne sont pas mis au carré.
+
+Par défaut, `KNeighborsClassifier` utilise `metric='minkowski'` avec `p=2`. Le calcul manuel en NumPy permet de vérifier que la formule mathématique et l'implémentation de la bibliothèque coïncident exactement.
+
+```python title="distances.py"
+import numpy as np
+from sklearn.neighbors import KNeighborsClassifier
+
+rng = np.random.default_rng(42)
+a = rng.uniform(0, 10, size=5)
+b = rng.uniform(0, 10, size=5)
+print("Vecteur a :", np.round(a, 3))
+print("Vecteur b :", np.round(b, 3))
+
+for p in (1, 2, 3):
+    manuel = np.sum(np.abs(a - b) ** p) ** (1 / p)
+    modele = KNeighborsClassifier(n_neighbors=1, metric='minkowski', p=p)
+    modele.fit(a.reshape(-1, 1), np.array([0]))
+    distance_sklearn = modele.kneighbors(b.reshape(1, -1))[0][0, 0]
+    print(f"p={p} : manuel {manuel:.4f}, sklearn {distance_sklearn:.4f}")
+```
+
+Pour visualiser la géométrie de ces métriques, traçons les boules unités, c'est à dire l'ensemble des points vérifiant `abs(x) ** p + abs(y) ** p = 1`, pour `p = 1, 2, 4`. En norme L1, la boule est un losange (un carré tourné), en norme L2 un cercle, et en norme L4 un carré arrondi qui se rapproche du carré plein lorsque `p` augmente. Plus `p` est grand, plus la distance est dominée par la plus grande des coordonnées.
+
+```python title="boules_unites.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+palette = ['#6439ff', '#4f75ff', '#00ccdd']
+theta = np.linspace(0, 2 * np.pi, 400)
+fig, ax = plt.subplots(figsize=(8, 4.5))
+for p, couleur in zip([1, 2, 4], palette):
+    cos_t = np.cos(theta)
+    sin_t = np.sin(theta)
+    x = np.sign(cos_t) * np.abs(cos_t) ** (2 / p)
+    y = np.sign(sin_t) * np.abs(sin_t) ** (2 / p)
+    ax.plot(x, y, linewidth=2.5, color=couleur, label=f"Norme L{p}")
+
+ax.axhline(0, color='#b8c0d0', linewidth=0.8)
+ax.axvline(0, color='#b8c0d0', linewidth=0.8)
+ax.set_aspect('equal')
+ax.set_xlim(-1.3, 1.3)
+ax.set_ylim(-1.3, 1.3)
+ax.set_title("Boules unites des normes L1, L2 et L4")
+ax.set_xlabel("Coordonnee x")
+ax.set_ylabel("Coordonnee y")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+Le choix de la métrique n'est donc pas anodin : sur des variables hétérogènes ou de type mixte (numériques et catégorielles), une distance euclidienne brute donne un poids démesuré aux colonnes de grande amplitude, et des métriques dédiées comme Hamming ou Gower sont préférables.
+
+## Le choix du nombre de voisins K
+
+L'hyperparamètre `n_neighbors` contrôle directement le compromis biais et variance. Avec `K = 1`, la frontière épouse chaque point d'entraînement : la variance est maximale et un simple point bruité suffit à créer une îlot de classe erronée. À l'inverse, un `K` très grand lisse la frontière, augmente le biais et finit par prédire presque toujours la classe majoritaire. La pratique recommande des valeurs impaires pour limiter les ex æquo en classification binaire, et un `K` sélectionné par validation croisée.
+
+L'expérience suivante trace à la fois la courbe de score en validation croisée et une grille de quatre frontières de décision sur le jeu non linéaire `make_moons`. Les frontières sont obtenues par une grille de points (`meshgrid` et `pcolormesh`), sans jamais utiliser de flèche graphique.
+
+```python title="choix_de_k.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_moons
+from sklearn.model_selection import train_test_split, cross_val_score, StratifiedKFold
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+
+X, y = make_moons(n_samples=400, noise=0.22, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.25, stratify=y, random_state=42
+)
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+ks = [1, 3, 5, 9, 15, 25, 50, 100]
+scores = []
+for k in ks:
+    pipe = Pipeline([('scaler', StandardScaler()),
+                     ('knn', KNeighborsClassifier(n_neighbors=k))])
+    scores.append(cross_val_score(pipe, X_train, y_train, cv=cv).mean())
+
+meilleur_k = ks[int(np.argmax(scores))]
+print(f"Meilleur K en validation croisee : {meilleur_k}, score : {max(scores):.4f}")
+print("Scores pour K = 1, 5, 25, 100 :",
+      [round(scores[ks.index(k)], 4) for k in (1, 5, 25, 100)])
+
+xx, yy = np.meshgrid(np.linspace(-2.0, 2.5, 120), np.linspace(-1.5, 2.0, 120))
+grille = np.c_[xx.ravel(), yy.ravel()]
+fig, axes = plt.subplots(2, 2, figsize=(9, 8))
+for ax, k in zip(axes.ravel(), [1, 5, 25, 100]):
+    pipe = Pipeline([('scaler', StandardScaler()),
+                     ('knn', KNeighborsClassifier(n_neighbors=k))]).fit(X_train, y_train)
+    z = pipe.predict(grille).reshape(xx.shape)
+    ax.pcolormesh(xx, yy, z, cmap='coolwarm', alpha=0.30, shading='auto')
+    ax.scatter(X_train[:, 0], X_train[:, 1], c=y_train, cmap='coolwarm',
+               edgecolor='white', s=24)
+    ax.set_title(f"Frontiere pour K = {k}")
+    ax.set_xlabel("Feature 1")
+    ax.set_ylabel("Feature 2")
+plt.tight_layout()
+plt.show()
+```
+
+On voit surgir la transition attendue : une frontière très découpée pour `K = 1`, une séparation fidèle des deux croissants autour de `K = 5`, puis un lissage excessif qui efface la structure pour `K = 100`.
+
+## Pondération des voisins et mise à l'échelle
+
+Par défaut, `weights='uniform'` donne le même poids à chaque voisin. Avec `weights='distance'`, chaque vote est pondéré par l'inverse de sa distance : un voisin très proche compte davantage qu'un voisin lointain. Cette option est précieuse lorsque la densité des classes est inégale ou lorsqu'un point se trouve au voisinage d'une petite poche de l'autre classe.
+
+Construisons un exemple sur mesure où six voisins de la classe 0 sont à distance 1,0 et un seul voisin de la classe 1 est à distance 0,1. Le vote uniforme donne 6 contre 1 et se trompe, tandis que la pondération par la distance donne 6 fois 1,0 contre 1 fois 10,0 et classe correctement le point.
+
+```python title="ponderation.py"
+import numpy as np
+from sklearn.neighbors import KNeighborsClassifier
+
+X = np.array([[0.0, 1.0], [1.0, 0.0], [-1.0, 0.0], [0.0, -1.0],
+              [0.7, 0.7], [-0.7, -0.7], [0.1, 0.0]])
+y = np.array([0, 0, 0, 0, 0, 0, 1])
+point = np.array([[0.0, 0.0]])
+for poids in ('uniform', 'distance'):
+    modele = KNeighborsClassifier(n_neighbors=7, weights=poids).fit(X, y)
+    proba = modele.predict_proba(point)[0]
+    print(f"weights={poids} : probabilites {np.round(proba, 3)}, classe {modele.predict(point)[0]}")
+```
+
+La mise à l'échelle est encore plus déterminante. Imaginons deux variables : un salaire exprimé en milliers d'euros (valeurs autour de 40) et un âge en années (valeurs autour de 30), avec une différence volontairement exagérée pour rendre le phénomène visible. Sans standardisation, la distance Euclidienne est dominée par la variable de plus grande amplitude, et l'âge devient pratiquement ignoré. Le `Pipeline` garantit que le scaler est ajusté uniquement sur les données d'entraînement.
+
+```python title="scale_knn.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import accuracy_score
+
+X, y = make_classification(n_samples=500, n_features=2, n_redundant=0,
+                           n_informative=2, n_clusters_per_class=1, random_state=42)
+X[:, 0] = X[:, 0] * 800 + 40000
+X[:, 1] = X[:, 1] * 8 + 35
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)
+
+brut = KNeighborsClassifier(n_neighbors=7).fit(X_train, y_train)
+scaled = Pipeline([('scaler', StandardScaler()),
+                   ('knn', KNeighborsClassifier(n_neighbors=7))]).fit(X_train, y_train)
+print(f"Exactitude sans mise a l'echelle : {accuracy_score(y_test, brut.predict(X_test)):.4f}")
+print(f"Exactitude avec StandardScaler : {accuracy_score(y_test, scaled.predict(X_test)):.4f}")
+print(f"Amplitude feature 1 : {np.ptp(X_train[:, 0]):.1f}, feature 2 : {np.ptp(X_train[:, 1]):.2f}")
+```
+
+Le bond de performance illustre une règle absolue : tout modèle fondé sur une distance exige une mise à l'échelle avant calcul.
+
+## Complexité et malédiction de la dimension
+
+Avec l'algorithme de recherche brute (`algorithm='brute'`), stocker `n` points de `d` dimensions coûte `O(n * d)` en mémoire et chaque prédiction compare le nouveau point à tous les points mémorisés, soit `O(n * d)` également. Les arbres spatiaux `kd_tree` et `ball_tree` organisent l'espace pour explorer seulement les régions prometteuses et réduire ce coût en faible dimension (typiquement `d` inférieur à 20). En haute dimension, ces structures dégénèrent et rejoignent la recherche exhaustive : c'est la **malédiction de la dimension**.
+
+Le phénomène se mesure directement. Tirons 1000 points uniformément dans un hypercube de dimension `d` et comparons la distance au plus proche voisin à la distance au plus éloigné. Lorsque le rapport tend vers 1, tous les points deviennent presque équidistants : la notion même de voisinage s'effondre, ce qui justifiera plus tard le recours à l'ACP pour réduire `d`.
+
+```python title="mal_ediction_dimension.py"
+import numpy as np
+from sklearn.neighbors import NearestNeighbors
+
+rng = np.random.default_rng(42)
+print("Dimension | Dist min moy | Dist max moy | Rapport min sur max")
+for d in (2, 5, 10, 20, 50, 100):
+    X = rng.uniform(0, 1, size=(1000, d))
+    nn = NearestNeighbors(n_neighbors=1000, algorithm='brute').fit(X)
+    distances = nn.kneighbors(X, return_distance=True)[0]
+    min_moy = distances[:, 1].mean()
+    max_moy = distances[:, -1].mean()
+    print(f"d={d:3d}      | {min_moy:12.3f} | {max_moy:12.3f} | {min_moy / max_moy:.3f}")
+```
+
+En dimension 2, le plus proche voisin est nettement plus proche que le plus éloigné ; en dimension 100, le rapport approche 1. Les distances ne discriminent plus, et KNN perd tout pouvoir de généralisation sans réduction de dimension préalable.
+
+## Le théorème de Bayes et le classifieur naïf
+
+Passons à une famille de modèles radicalement différente, qui ne stocke pas les données mais estime des probabilités. Le théorème de Bayes s'écrit `P(classe | x) = P(x | classe) * P(classe) / P(x)`. Chaque terme a un rôle précis :
+
+- La **probabilité a priori** `P(classe)` est la fréquence de la classe avant d'observer `x` (par exemple 1 % de fraudes).
+- La **vraisemblance** `P(x | classe)` mesure à quel point les caractéristiques observées sont probables sachant la classe.
+- L'**évidence** `P(x)` ne dépend pas de la classe : elle est constante lorsqu'on compare toutes les classes pour un même individu, donc on peut l'ignorer et ne comparer que le produit vraisemblance fois a priori.
+- La **probabilité a posteriori** `P(classe | x)` est la probabilité finale après prise en compte de l'observation.
+
+Le qualificatif « naïf » vient de l'hypothèse d'**indépendance conditionnelle** des caractéristiques sachant la classe : `P(x1, x2, ..., xd | C)` est approximé par le produit des `P(xj | C)`. Sans cette simplification, il faudrait estimer une distribution jointe en `d` dimensions, dont le nombre de paramètres explose de façon exponentielle. Cette hypothèse est souvent fausse (la taille et le poids corrèlent chez les personnes), mais le classifieur reste étonnamment efficace : Domingos et Pazzani ont montré que la qualité de la frontière de décision prime sur la justesse absolue des probabilités estimées. Le modèle excelle en classification de texte, où le vocabulaire est très riche et les mots approximativement indépendants sachant le thème.
+
+### GaussianNB et prévention de l'underflow
+
+`GaussianNB` suppose que chaque variable suit une loi normale dans chaque classe, caractérisée par une moyenne et une variance estimées sur les données d'entraînement. Les attributs `theta_` (moyennes) et `var_` (variances) ont la forme `(n_classes, n_features)` et se comparent directement aux statistiques calculées par Pandas.
+
+```python title="gaussian_nb.py"
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_iris
+from sklearn.naive_bayes import GaussianNB
+
+X, y = load_iris(return_X_y=True)
+df = pd.DataFrame(X, columns=['sepal_long', 'sepal_larg', 'petal_long', 'petal_larg'])
+df['classe'] = y
+moyennes_pandas = df.groupby('classe')[['sepal_long', 'petal_long']].mean().to_numpy()
+variances_pandas = df.groupby('classe')[['sepal_long', 'petal_long']].var(ddof=0).to_numpy()
+
+modele = GaussianNB().fit(X, y)
+print("Moyennes theta_ (classes 0, 1, 2 ; colonnes 0 et 2) :")
+print(np.round(modele.theta_[:, [0, 2]], 3))
+print("Moyennes Pandas equivalentes :")
+print(np.round(moyennes_pandas, 3))
+print("Variances var_ (ddof=0) :")
+print(np.round(modele.var_[:, [0, 2]], 3))
+print("Variances Pandas (ddof=0) :")
+print(np.round(variances_pandas, 3))
+```
+
+Un piège numérique surgit dès que la dimension augmente : multiplier une centaine de probabilités proches de 0,01 produit un nombre si petit qu'il s'arrondit à zéro en virgule flottante 64 bits. Le modèle travaille donc en **logarithmes de probabilités** : la somme des log remplace le produit des probabilités, et `predict_log_proba` expose directement cette quantité stable.
+
+```python title="underflow.py"
+import numpy as np
+from sklearn.naive_bayes import GaussianNB
+
+probas = np.full(400, 0.02)
+print("Produit de 400 probabilites de 0,02 :", np.prod(probas))
+print("Somme des logarithmes :", np.sum(np.log(probas)))
+X = np.tile(np.linspace(-2, 2, 20), (40, 1))
+y = np.array([0] * 20 + [1] * 20)
+modele = GaussianNB().fit(X, y)
+print("Log probabilites d'un point :", np.round(modele.predict_log_proba([[0.0] * 20])[0], 2))
+print("Probabilites correspondantes :", np.round(modele.predict_proba([[0.0] * 20])[0], 4))
+```
+
+### MultinomialNB pour les comptages de mots
+
+Lorsque les caractéristiques sont des comptages (fréquence des mots dans un document), la loi multinomiale remplace la loi normale : `MultinomialNB` apprend `class_log_prior_` et `feature_log_prob_`. Construisons un corpus local de 12 phrases courtes en français réparties entre trois thèmes, vectorisées avec `CountVectorizer`, puis testons trois phrases inédites.
+
+```python title="multinomial_nb.py"
+import numpy as np
+from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.naive_bayes import MultinomialNB
+
+textes = [
+    "Le match de football est remporte par l equipe locale",
+    "Le joueur marque un but apres un passe decisif",
+    "Le Tour de France attire des cyclistes passionnes",
+    "L entraineur prepare la finale du championnat",
+    "Le nouveau processeur accelere le traitement des donnees",
+    "Un reseau sans fil relie les serveurs du centre de donnees",
+    "Le programme Python analyse des tableaux de nombres",
+    "La mise a jour du systeme corrige une faille de securite",
+    "Le gateau au chocolat demande des oeufs et de la farine",
+    "Je coupe les legumes puis je prepare une sauce tomate",
+    "La recette de pain maison cuit au four pendant une heure",
+    "Le chef ajoute des herbes fraiches et du sel au plat"
+]
+etiquettes = np.array(['sport'] * 4 + ['techno'] * 4 + ['cuisine'] * 4)
+vectoriseur = CountVectorizer()
+X = vectoriseur.fit_transform(textes)
+modele = MultinomialNB(alpha=1.0).fit(X, etiquettes)
+nouveaux = [
+    "Le cycliste remporte une etape et le joueur marque",
+    "Un serveur Python traite les donnees de securite",
+    "Le chef prepare une recette avec des legumes et du chocolat"
+]
+X_new = vectoriseur.transform(nouveaux)
+print("Classes apprises :", modele.classes_)
+print("A priori (log) :", np.round(modele.class_log_prior_, 3))
+print("Vraisemblance du mot match :",
+      round(modele.feature_log_prob_[0, vectoriseur.vocabulary_['match']], 3))
+for phrase, classe, proba in zip(nouveaux, modele.predict(X_new), modele.predict_proba(X_new)):
+    print(f"{classe:8s} | {np.round(proba, 3)} | {phrase[:52]}")
+```
+
+Le paramètre `alpha` implémente le **lissage de Laplace**, aussi appelé lissage add un : on ajoute une pseudo occurrence à chaque mot pour chaque classe. Sans lissage (`alpha = 0`), tout mot absent d'une classe dans l'entraînement reçoit une probabilité nulle, ce qui annule le produit entier et interdit même la prédiction d'un texte contenant un mot inconnu. L'expérience suivante compare trois valeurs de `alpha` sur une phrase contenant un mot jamais vu.
+
+```python title="lissage_laplace.py"
+import warnings
+import numpy as np
+from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.naive_bayes import MultinomialNB
+
+textes = ["match but joueur", "match equipe but", "serveur donnees code", "code serveur reseau"]
+y = np.array(['sport', 'sport', 'techno', 'techno'])
+v = CountVectorizer().fit(textes)
+X = v.transform(textes)
+inconnu = v.transform(["match extraterrestre"])
+for alpha in (0.0, 0.5, 1.0):
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        m = MultinomialNB(alpha=alpha).fit(X, y)
+        print(f"alpha={alpha} : log proba {np.round(m.predict_log_proba(inconnu)[0], 2)}, "
+              f"proba {np.round(m.predict_proba(inconnu)[0], 3)}")
+print("Vocabulaire :", v.vocabulary_)
+```
+
+Avec `alpha = 0`, la probabilité de la phrase s'effondre (logarithme moins infini) précisément à cause du mot inconnu. Le lissage (valeur par défaut `1,0`) apporte une solution propre et régularise aussi les estimations sur les rares occurrences. Pour des caractéristiques binaires de présence ou absence, on utilisera `BernoulliNB`, qui modélise séparément la présence et l'absence de chaque mot.
+
+### Tableau comparatif des classifieurs
+
+| Critère | KNN | Naive Bayes | Régression logistique |
+| --- | --- | --- | --- |
+| Type d'apprentissage | Paresseux, instance based | Génératif, probabiliste | Discriminatif, linéaire |
+| Paramètres appris | Aucun, données mémorisées | Priors, moyennes ou comptages | Poids `coef_` et `intercept_` |
+| Mise à l'échelle | Obligatoire | Inutile pour MultinomialNB, recommandée pour GaussianNB | Fortement recommandée |
+| Vitesse entraînement | Quasi nulle | Très rapide | Rapide |
+| Vitesse prédiction | Lente, croît avec `n` | Très rapide, `O(n_classes * d)` | Très rapide, produit matriciel |
+| Frontière non linéaire | Oui, très flexible | Non linéaire par log vraisemblance | Linéaire sauf noyau ou features polynomiales |
+| Interprétabilité | Faible, voisins locaux | Moyenne, log vraisemblances | Élevée, signes et amplitudes des coefficients |
+
+## Pièges classiques et bonnes pratiques
+
+- **Oublier la mise à l'échelle avec KNN** : toute distance euclidienne est dominée par la variable de plus forte amplitude. Placez toujours `StandardScaler` dans un `Pipeline` avant `KNeighborsClassifier`.
+- **Choisir K sur l'ensemble de test** : cela transforme le test en ensemble de validation et gonfle le score final. Sélectionnez `K` par validation croisée sur l'entraînement seulement.
+- **Confondre `alpha` et régularisation** : dans `MultinomialNB`, `alpha` est un lissage des comptages, pas une pénalité sur les poids. Des valeurs autour de 0,1 à 2 sont usuelles et se règlent par validation croisée.
+- **Supposer l'indépendance sans la questionner** : sur des variables fortement corrélées en continu (température et humidité), GaussianNB surestime la confiance de ses probabilités. Comparer avec la régression logistique ou un arbre reste indispensable.
+- **Utiliser KNN en très haute dimension** : quand le rapport distance minimale sur distance maximale approche 1, réduisez d'abord la dimension avec une ACP ou privilégiez un modèle régularisé.
+
+<Callout type="warn">
+
+Le lissage `alpha = 0` de `MultinomialNB` n'est jamais conseillé en production : un seul mot inconnu dans un document annule toute la vraisemblance et produit une erreur de calcul ou une probabilité nulle. Pour un corpus de texte, conservez `alpha = 1.0` au minimum et ajoutez `min_df` dans `CountVectorizer` pour écarter les mots trop rares.
+
+</Callout>
+
+<Callout type="tip">
+
+Pour un KNN, la recherche du meilleur `K` gagne à être couplée à `weights='distance'` : cette pondération réduit souvent le meilleur `K` optimal et stabilise les scores lorsque les densités de classes sont inégales.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou attribut | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `KNeighborsClassifier` | Vote majoritaire parmi les `k` voisins | `KNeighborsClassifier(n_neighbors=5, weights='distance')` |
+| `KNeighborsRegressor` | Moyenne des cibles des `k` voisins | `KNeighborsRegressor(n_neighbors=7)` |
+| `knn.kneighbors` | Distances et indices des plus proches voisins | `knn.kneighbors(X, return_distance=True)` |
+| `NearestNeighbors` | Recherche de voisins sans classifieur | `NearestNeighbors(n_neighbors=5).fit(X)` |
+| `GaussianNB.theta_` | Moyennes par classe et par variable | `modele.theta_.shape` |
+| `MultinomialNB.feature_log_prob_` | Log vraisemblance des comptages | `modele.feature_log_prob_[0, idx]` |
+| `CountVectorizer` | Construction du sac de mots | `CountVectorizer(min_df=1)` |
+
+Points essentiels à retenir :
+
+- KNN mémorise les données lors de `fit` et reporte tout le calcul sur la prédiction ; il est sensible à l'échelle, au choix de la métrique et à la dimension.
+- Le compromis `K` petit contre `K` grand illustre directement le compromis biais et variance, et se règle uniquement par validation croisée sur l'entraînement.
+- Le théorème de Bayes combine a priori et vraisemblance ; le dénominateur constant est ignoré lors de la comparaison des classes.
+- L'hypothèse d'indépendance conditionnelle rend le calcul traitable, le travail en logarithmes évite l'underflow, et le lissage de Laplace protège contre les mots inconnus.
+
+**Livrable du chapitre :** vous savez désormais construire un pipeline de classification fondé sur les distances ou sur un modèle probabiliste naïf, diagnostiquer l'influence de la mise à l'échelle et de la dimension, et interpréter les probabilités produites sur des données numériques comme sur un corpus de texte.
+
+## Exercices d'application
+
+<Exercise n="1" title="Distance de Manhattan contre distance euclidienne" level="Échauffement">
+
+Écrivez une fonction `distance_minkowski(a, b, p)` en NumPy pur sans utiliser scikit learn, puis vérifiez sur deux vecteurs de votre choix qu'elle reproduit `KNeighborsClassifier(n_neighbors=1, metric='minkowski', p=1)` et `p=2`. Affichez les trois distances pour `p = 1, 2, 3`.
+
+</Exercise>
+
+<Solution>
+
+La formule de Minkowski s'implémente en une ligne avec `np.abs` et une puissance `1 / p`. Pour comparer avec scikit learn, on construit un jeu d'entraînement d'un seul point d'étiquette 0 et on lit la distance retournée par `kneighbors`.
+
+```python title="correction_1.py"
+import numpy as np
+from sklearn.neighbors import KNeighborsClassifier
+
+def distance_minkowski(a, b, p):
+    return float(np.sum(np.abs(np.asarray(a) - np.asarray(b)) ** p) ** (1 / p))
+
+a = np.array([1.0, 2.0, 3.0])
+b = np.array([4.0, 6.0, 1.0])
+for p in (1, 2, 3):
+    manuel = distance_minkowski(a, b, p)
+    modele = KNeighborsClassifier(n_neighbors=1, metric='minkowski', p=p)
+    modele.fit(a.reshape(1, -1), np.array([0]))
+    sklearn_dist = modele.kneighbors(b.reshape(1, -1))[0][0, 0]
+    print(f"p={p} : manuel {manuel:.4f}, sklearn {sklearn_dist:.4f}")
+```
+
+Les deux valeurs coïncident à la précision numérique près pour chaque ordre `p`.
+
+</Solution>
+
+<Exercise n="2" title="Réglage de K et des poids sur un jeu non linéaire" level="Application">
+
+Sur `make_moons(n_samples=500, noise=0.20, random_state=42)`, comparez par validation croisée stratifiée les configurations `weights='uniform'` et `weights='distance'` pour `K` allant de 1 à 25. Affichez le meilleur couple et le score associé, puis tracez les deux courbes de score sur une même figure avec la palette LWY.
+
+</Exercise>
+
+<Solution>
+
+On enveloppe le scaler et le classifieur dans un `Pipeline`, puis on évalue chaque combinaison avec `StratifiedKFold(n_splits=5, shuffle=True, random_state=42)` afin que chaque pli conserve la proportion des deux lunes.
+
+```python title="correction_2.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_moons
+from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+
+X, y = make_moons(n_samples=500, noise=0.20, random_state=42)
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+ks = list(range(1, 26, 2))
+resultats = {}
+for poids, couleur in [('uniform', '#6439ff'), ('distance', '#00ccdd')]:
+    scores = []
+    for k in ks:
+        pipe = Pipeline([('scaler', StandardScaler()),
+                         ('knn', KNeighborsClassifier(n_neighbors=k, weights=poids))])
+        scores.append(cross_val_score(pipe, X, y, cv=cv).mean())
+    resultats[poids] = scores
+    i = int(np.argmax(scores))
+    print(f"Meilleur pour {poids} : K={ks[i]}, score={scores[i]:.4f}")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(ks, resultats['uniform'], marker='o', color='#6439ff', label='Poids uniformes')
+ax.plot(ks, resultats['distance'], marker='s', color='#00ccdd', label='Poids par distance')
+ax.set_title("Choix de K et ponderation sur deux lunes")
+ax.set_xlabel("Nombre de voisins K")
+ax.set_ylabel("Exactitude en validation croisee")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+La pondération par la distance obtient généralement un meilleur score aux petits `K`, car les voisins éloignés situés de l'autre côté d'une frontière pèsent moins.
+
+</Solution>
+
+<Exercise n="3" title="Comparer GaussianNB et MultinomialNB sur un mini corpus" level="Approfondissement">
+
+Reprenez le corpus de 12 phrases du cours. Ajoutez une phrase de test contenant un mot inconnu, puis comparez `MultinomialNB(alpha=1.0)` et `MultinomialNB(alpha=0.1)` en affichant les probabilités prédites et l'influence de `alpha` sur la confiance du modèle. Enfin, vérifiez que `GaussianNB` appliqué aux mêmes comptages obtient un score plus faible en validation croisée à 3 plis et expliquez pourquoi.
+
+</Exercise>
+
+<Solution>
+
+`MultinomialNB` est adapté aux comptages entiers et gère les mots inconnus grâce au lissage, tandis que `GaussianNB` suppose une loi normale sur chaque compte, une hypothèse mal adaptée à des variables discrètes et majoritairement nulles. La validation croisée à 3 plis reste fiable avec 12 documents répartis équitablement entre les trois classes.
+
+```python title="correction_3.py"
+import numpy as np
+from sklearn.feature_extraction.text import CountVectorizer
+from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.naive_bayes import GaussianNB, MultinomialNB
+
+textes = [
+    "Le match de football est remporte par l equipe locale",
+    "Le joueur marque un but apres un passe decisif",
+    "Le Tour de France attire des cyclistes passionnes",
+    "L entraineur prepare la finale du championnat",
+    "Le nouveau processeur accelere le traitement des donnees",
+    "Un reseau sans fil relie les serveurs du centre de donnees",
+    "Le programme Python analyse des tableaux de nombres",
+    "La mise a jour du systeme corrige une faille de securite",
+    "Le gateau au chocolat demande des oeufs et de la farine",
+    "Je coupe les legumes puis je prepare une sauce tomate",
+    "La recette de pain maison cuit au four pendant une heure",
+    "Le chef ajoute des herbes fraiches et du sel au plat"
+]
+y = np.array(['sport'] * 4 + ['techno'] * 4 + ['cuisine'] * 4)
+v = CountVectorizer().fit(textes)
+X = v.transform(textes)
+inconnu = v.transform(["match extraterrestre linguistique"])
+for alpha in (1.0, 0.1):
+    m = MultinomialNB(alpha=alpha).fit(X, y)
+    print(f"MultinomialNB alpha={alpha} : {m.predict(inconnu)[0]}, "
+          f"proba {np.round(m.predict_proba(inconnu)[0], 3)}")
+cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=42)
+score_multi = cross_val_score(MultinomialNB(alpha=1.0), X, y, cv=cv).mean()
+score_gauss = cross_val_score(GaussianNB(), X.toarray(), y, cv=cv).mean()
+print(f"CV MultinomialNB : {score_multi:.3f}, CV GaussianNB : {score_gauss:.3f}")
+```
+
+Un `alpha` plus faible laisse davantage parler les mots observés et rend les probabilités plus tranchées, mais augmente le risque sur un vocabulaire inconnu. Le modèle multinomial surpasse nettement le modèle gaussien sur des comptages de mots discrets et creux.
+
+</Solution>

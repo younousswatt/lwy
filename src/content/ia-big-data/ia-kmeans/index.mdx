@@ -1,0 +1,487 @@
+# Clustering avec l'algorithme des K moyennes
+
+## Objectifs pédagogiques
+
+- Expliquer la différence entre apprentissage supervisé et non supervisé, et justifier l'interdiction de l'exactitude pour évaluer un clustering.
+- Formuler l'inertie comme somme des carrés des distances euclidiennes et vérifier numériquement l'attribut `inertia_` de scikit learn.
+- Implémenter l'algorithme de Lloyd en NumPy pur et démontrer la décroissance monotone de l'inertie.
+- Comparer l'initialisation aléatoire et l'initialisation kmeans plus plus, puis interpréter `n_init`, `labels_` et `cluster_centers_`.
+- Sélectionner le nombre de groupes avec la méthode du coude, la silhouette, l'indice de Davies Bouldin et l'indice de Calinski Harabasz.
+- Construire un pipeline de segmentation métier avec mise à l'échelle et réinterprétation des centres en unités réelles.
+- Identifier les limites structurelles de l'algorithme et choisir une méthode de clustering adaptée à la forme des données.
+
+## Prérequis
+
+Ce chapitre requiert une bonne maîtrise de Python, des tableaux NumPy, des DataFrames Pandas et de Matplotlib, ainsi que les notions de distance euclidienne et de mise à l'échelle abordées dans les chapitres précédents, en particulier le chapitre sur les K plus proches voisins et la classification bayésienne ainsi que le chapitre sur le prétraitement des données.
+
+## Apprentissage non supervisé et formalisation du clustering
+
+En apprentissage supervisé, les données se présentent sous la forme de paires `(X, y)` et le modèle apprend une fonction qui prédit `y`. En **apprentissage non supervisé**, seule la matrice `X` est disponible : il n'existe aucune étiquette à prédire. Le **clustering** (ou partitionnement) consiste alors à découper les observations en groupes, appelés **clusters**, tels que les points d'un même groupe se ressemblent davantage entre eux qu'avec les points des autres groupes.
+
+Les usages industriels sont nombreux : segmentation de clientèle à partir de la fréquence d'achat, du panier moyen et de l'ancienneté, regroupement thématique de documents sans étiquettes préalables, quantification de couleurs pour compresser une image, ou encore détection d'anomalies par distance au centre du groupe le plus proche.
+
+Une différence fondamentale avec la classification mérite d'être soulignée dès le départ : les numéros attribués aux clusters (`0`, `1`, `2`) n'ont **aucune signification intrinsèque**. Permuter les étiquettes ne change en rien la qualité de la partition. Pour cette raison, la fonction `accuracy_score` est interdite en clustering : un modèle pourrait obtenir un score médiocre alors que ses groupes sont parfaits, simplement parce que ses numéros ne correspondent pas à ceux de la vérité terrain. On utilise à la place des métriques internes (inertie, silhouette) ou des métriques externes invariantes par permutation comme l'indice de Rand ajusté.
+
+Soit un jeu de `n` points `x_i` dans un espace de dimension `d`. L'algorithme des K moyennes cherche une partition en `K` ensembles disjoints `C_1` à `C_K`, chacun caractérisé par son **centroïde** `mu_k`, moyenne arithmétique des points du groupe. La fonction objectif est l'**inertie**, aussi appelée somme des carrés intra cluster (WCSS, pour within cluster sum of squares) :
+
+`inertie = somme sur k de somme sur x dans C_k de la norme euclidienne au carre entre x et mu_k`
+
+Minimiser cette inertie revient à rendre chaque groupe aussi compact et sphérique que possible. Le bloc suivant vérifie que l'attribut `inertia_` de scikit learn correspond exactement au calcul manuel de cette formule, sans facteur caché.
+
+```python title="inertie.py"
+import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.datasets import make_blobs
+
+X, _ = make_blobs(n_samples=600, centers=4, cluster_std=0.8, random_state=42)
+km = KMeans(n_clusters=4, init='k-means++', n_init=10, random_state=42).fit(X)
+centres = km.cluster_centers_
+labels = km.labels_
+inertie_manuelle = np.sum(((X - centres[labels]) ** 2).sum(axis=1))
+print("Inertie scikit learn :", round(km.inertia_, 4))
+print("Inertie calculee a la main :", round(float(inertie_manuelle), 4))
+print("Ecart absolu :", round(abs(km.inertia_ - inertie_manuelle), 8))
+print("Forme des centres :", centres.shape, "| iterations :", km.n_iter_)
+```
+
+## Les quatre étapes de l'algorithme de Lloyd
+
+L'algorithme publié par Stuart Lloyd en 1957 (et popularisé sous le nom de K moyennes) alterne deux étapes jusqu'à convergence. Il s'agit d'une descente de coordonnées sur la fonction objectif :
+
+1. **Initialisation** : choisir `K` centroïdes (au hasard ou avec une stratégie plus intelligente).
+2. **Étape d'assignation** : affecter chaque point au centroïde le plus proche au sens euclidien. On appelle parfois cette étape l'étape E.
+3. **Étape de mise à jour** : recalculer chaque centroïde comme la moyenne des points qui lui ont été assignés. C'est l'étape M, à l'origine du nom de la méthode. Cette étape suppose que la moyenne existe, donc que toutes les variables sont **numériques** : une variable catégorielle comme « ville » n'a pas de moyenne définissable.
+4. **Arrêt** : répéter les étapes 2 et 3 jusqu'à ce qu'aucun point ne change de cluster ou que le déplacement maximal des centroïdes passe sous la tolérance `tol`.
+
+L'implémentation from scratch ci dessous tient en une trentaine de lignes de NumPy. Elle mémorise l'inertie et les centres à chaque itération afin d'observer la convergence, puis trace l'évolution des centroïdes aux itérations 0, 1, 2 et 5.
+
+```python title="lloyd_numpy.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_blobs
+
+rng = np.random.default_rng(42)
+X, _ = make_blobs(n_samples=300, centers=3, cluster_std=0.75, random_state=42)
+K = 3
+
+def init_centers(X, K, rng):
+    return X[rng.choice(len(X), size=K, replace=False)]
+
+def assign(X, centers):
+    dists = np.linalg.norm(X[:, None, :] - centers[None, :, :], axis=2)
+    return np.argmin(dists, axis=1), dists[np.arange(len(X)), np.argmin(dists, axis=1)]
+
+def update(X, labels, K, old_centers):
+    return np.array([X[labels == k].mean(axis=0) if np.any(labels == k)
+                     else old_centers[k] for k in range(K)])
+
+centers = init_centers(X, K, rng)
+historique = {0: centers.copy()}
+inerties = []
+for iteration in range(1, 21):
+    labels, dists = assign(X, centers)
+    inerties.append(float(np.sum(dists ** 2)))
+    nouveaux = update(X, labels, K, centers)
+    if np.allclose(nouveaux, centers, atol=1e-6):
+        break
+    centers = nouveaux
+    if iteration in (1, 2, 5):
+        historique[iteration] = centers.copy()
+print("Iterations effectuees :", iteration)
+print("Inerties aux premieres iterations :", [round(v, 1) for v in inerties[:6]])
+print("Decroissance monotone :", all(inerties[i] >= inerties[i + 1]
+                                    for i in range(len(inerties) - 1)))
+
+fig, axes = plt.subplots(2, 2, figsize=(9, 8))
+for ax, (it, centres_it) in zip(axes.ravel(), historique.items()):
+    lab, _ = assign(X, centres_it)
+    ax.scatter(X[:, 0], X[:, 1], c=lab, cmap='coolwarm', s=18, alpha=0.75)
+    ax.scatter(centres_it[:, 0], centres_it[:, 1], c='#6439ff', marker='X',
+               s=140, edgecolor='white', linewidth=1.2, label='Centroides')
+    ax.set_title(f"Centroides a l'iteration {it}")
+    ax.set_xlabel("Feature 1")
+    ax.set_ylabel("Feature 2")
+plt.tight_layout()
+plt.show()
+```
+
+Pourquoi l'inertie ne peut elle jamais augmenter ? À l'étape d'assignation, remplacer l'ancien centroïde par le plus proche ne peut qu'augmenter la similarité, donc diminuer la somme des carrés. À l'étape de mise à jour, la moyenne est précisément le point qui minimise la somme des carrés des distances à un groupe fixé : toute autre valeur donnerait une inertie au moins égale. La suite des inerties est donc décroissante et bornée par zéro, ce qui garantit la convergence en un nombre fini d'itérations. En revanche, rien ne garantit d'atteindre l'**optimum global** : l'algorithme converge vers un optimum local qui dépend de l'initialisation.
+
+## Initialisation et sensibilité aux minimums locaux
+
+Une mauvaise initialisation peut placer deux centroïdes dans le même nuage et en laisser un entièrement vide. La stratégie historique (tirage aléatoire uniforme parmi les points) produit donc des résultats instables. Arthur et Vassilvitskii (2007) ont proposé l'initialisation **kmeans plus plus** (`init='k-means++'`) : le premier centre est tiré au hasard, puis chaque centre suivant est choisi avec une probabilité proportionnelle au carré de sa distance au centre déjà sélectionné le plus proche. Ce biais probabiliste force les centres initiaux à s'éloigner les uns des autres et améliore à la fois la qualité de la solution et la vitesse de convergence.
+
+En complément, le paramètre `n_init` lance plusieurs exécutions indépendantes avec des initialisations différentes et conserve la partition d'inertie minimale. En pratique professionnelle, on fixe explicitement `n_init=10` (valeur par défaut depuis sklearn 1.4) et l'on ne descend jamais à `n_init=1` hors démonstration pédagogique.
+
+```python title="initialisation.py"
+import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.datasets import make_blobs
+
+X, _ = make_blobs(n_samples=400, centers=4, cluster_std=1.4, random_state=3)
+for init in ('random', 'k-means++'):
+    inerties = [KMeans(n_clusters=4, init=init, n_init=1, random_state=graine)
+                .fit(X).inertia_ for graine in range(5)]
+    print(f"init={init:10s} n_init=1 : "
+          f"min {min(inerties):.1f}, max {max(inerties):.1f}, ecart {max(inerties)-min(inerties):.1f}")
+km = KMeans(n_clusters=4, init='k-means++', n_init=10, random_state=42).fit(X)
+print(f"init=k-means++ n_init=10 : inertie {km.inertia_:.1f}, iterations {km.n_iter_}")
+print("Attributs :", km.labels_.shape, km.cluster_centers_.shape)
+```
+
+Les cinq tirages aléatoires simples donnent des inerties très dispersées, alors que `kmeans plus plus` combiné à `n_init=10` atteint systématiquement le meilleur minimum local.
+
+## Choisir le nombre de groupes K
+
+Le nombre `K` doit être fixé à l'avance, ce qui constitue une limite de la méthode. Deux diagnostics complémentaires aident à le choisir.
+
+La **méthode du coude** trace l'inertie en fonction de `K`. Ajouter un cluster réduit toujours l'inertie, mais le gain devient marginal à partir du « coude » où la courbe s'aplatit. Ce coude est parfois diffus, voire absent sur des nuages bien mélangés.
+
+Le **coefficient de silhouette** affine le diagnostic. Pour chaque point `i`, on note `a(i)` la distance moyenne aux autres points de son propre cluster et `b(i)` la distance moyenne au cluster voisin le plus proche. La silhouette vaut `s(i) = (b(i) - a(i)) / max(a(i), b(i))`, donc entre moins 1 et plus 1. Une valeur proche de 1 indique un point bien placé, une valeur proche de 0 un point à cheval entre deux groupes, et une valeur négative un point probablement affecté au mauvais cluster. Le score moyen sur tous les points se maximise au bon `K` (avec un minimum de 2 clusters).
+
+```python title="coude_silhouette.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.cluster import KMeans
+from sklearn.datasets import make_blobs
+from sklearn.metrics import silhouette_score, silhouette_samples
+from sklearn.preprocessing import StandardScaler
+
+X, _ = make_blobs(n_samples=500, centers=4, cluster_std=0.9, random_state=42)
+X = StandardScaler().fit_transform(X)
+ks = range(2, 11)
+inerties, silhouettes = [], []
+for k in ks:
+    km = KMeans(n_clusters=k, init='k-means++', n_init=10, random_state=42).fit(X)
+    inerties.append(km.inertia_)
+    silhouettes.append(silhouette_score(X, km.labels_))
+
+print("K   | Inertie | Silhouette moyenne")
+for k, inert, sil in zip(ks, inerties, silhouettes):
+    print(f"{k:2d}  | {inert:7.1f} | {sil:.4f}")
+meilleur = ks[int(np.argmax(silhouettes))]
+print("Meilleur K selon la silhouette :", meilleur)
+
+km = KMeans(n_clusters=meilleur, init='k-means++', n_init=10, random_state=42).fit(X)
+sil_vals = silhouette_samples(X, km.labels_)
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
+ax1.plot(list(ks), inerties, marker='o', color='#4f75ff', linewidth=2.2)
+ax1.set_title("Methode du coude")
+ax1.set_xlabel("Nombre de clusters K")
+ax1.set_ylabel("Inertie")
+y_bas = 0
+for cluster in range(meilleur):
+    vals = np.sort(sil_vals[km.labels_ == cluster])
+    y_haut = y_bas + len(vals)
+    ax2.fill_betweenx(np.arange(y_bas, y_haut), 0, vals,
+                      color=['#6439ff', '#4f75ff', '#00ccdd', '#7cf5ff'][cluster % 4],
+                      alpha=0.85)
+    ax2.text(-0.12, (y_bas + y_haut) / 2, str(cluster), va='center')
+    y_bas = y_haut + 5
+ax2.axvline(np.mean(sil_vals), color='#6439ff', linestyle='--', linewidth=2)
+ax2.set_title("Diagramme de silhouette par cluster")
+ax2.set_xlabel("Coefficient de silhouette")
+ax2.set_yticks([])
+plt.tight_layout()
+plt.show()
+```
+
+D'autres indices internes sont disponibles et leur sens de lecture diffère : le **coefficient de Davies Bouldin** (`davies_bouldin_score`) est à **minimiser**, tandis que l'indice de **Calinski Harabasz** (`calinski_harabasz_score`) est à **maximiser**.
+
+| Indice | Plage ou sens | Force | Faiblesse |
+| --- | --- | --- | --- |
+| Inertie | À minimiser, décroît mécaniquement avec `K` | Très rapide, directement liée à l'objectif | Biaisé vers un grand `K`, coude parfois illisible |
+| Silhouette | Entre moins 1 et plus 1, à maximiser | Interprétation géométrique claire | Favorise les clusters convexes et sphériques |
+| Davies Bouldin | Positif, à minimiser | Rapide, pénalise les clusters proches et dispersés | Sensible aux outliers |
+| Calinski Harabasz | Positif, à maximiser | Rapide, rapport dispersion inter sur intra | Favorise les petits clusters bien séparés |
+
+## Cas métier : segmentation de clients d'une boutique en ligne
+
+Revenons à un scénario concret.Une boutique en ligne souhaite segmenter ses clients à partir de quatre variables : fréquence d'achats mensuelle, panier moyen en euros, ancienneté en mois et taux de retour. Quatre profils sont simulés : gros dépensiers fidèles, chasseurs de promotions, clients à risque de départ avec retours fréquents, et nouveaux curieux.
+
+Le point technique essentiel est le suivant : KMeans calcule des distances euclidiennes, donc une variable en euros (panier moyen autour de 120) écraserait l'ancienneté ou le taux de retour (autour de 0,1). Le `StandardScaler` est obligatoire, et `inverse_transform` permet ensuite de réexprimer les centres dans les unités métier d'origine, étape indispensable pour rédiger un rapport compréhensible par le service marketing.
+
+```python title="segmentation_clients.py"
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import silhouette_score
+
+rng = np.random.default_rng(42)
+profils = [
+    (8.5, 130.0, 42.0, 0.03, 120),
+    (6.0, 35.0, 24.0, 0.05, 120),
+    (1.5, 60.0, 18.0, 0.35, 120),
+    (1.2, 25.0, 3.0, 0.02, 120)
+]
+blocs = []
+for freq, panier, anc, retour, n in profils:
+    blocs.append(np.column_stack([
+        rng.normal(freq, 0.8, n), rng.normal(panier, 12, n),
+        rng.normal(anc, 4, n), np.clip(rng.normal(retour, 0.02, n), 0, 1)
+    ]))
+X = np.vstack(blocs)
+colonnes = ['frequence_achats', 'panier_moyen', 'anciennete_mois', 'taux_retour']
+
+km_brut = KMeans(n_clusters=4, init='k-means++', n_init=10, random_state=42).fit(X)
+pipe = Pipeline([('scaler', StandardScaler()),
+                 ('kmeans', KMeans(n_clusters=4, init='k-means++', n_init=10, random_state=42))])
+pipe.fit(X)
+scaler = pipe.named_steps['scaler']
+km = pipe.named_steps['kmeans']
+centres_reels = scaler.inverse_transform(km.cluster_centers_)
+
+print("Amplitude brute par colonne :", np.round(np.ptp(X, axis=0), 2))
+print("Centres sans standardisation (panier domine) :")
+print(np.round(km_brut.cluster_centers_, 2))
+print("Centres standardises puis reconvertis en unites reelles :")
+print(pd.DataFrame(np.round(centres_reels, 2), columns=colonnes).to_string())
+print("Effectifs par segment :")
+print(pd.Series(km.labels_).value_counts().sort_index().to_string())
+print("Silhouette apres standardisation :", round(silhouette_score(scaler.transform(X), km.labels_), 3))
+
+df_centres = pd.DataFrame(centres_reels, columns=colonnes)
+normalise = (df_centres - df_centres.min()) / (df_centres.max() - df_centres.min())
+fig, ax = plt.subplots(figsize=(9, 4.5))
+for i in range(len(colonnes)):
+    ax.barh(np.arange(4) + (i - 1.5) * 0.2, normalise.iloc[:, i], height=0.18,
+            color=['#6439ff', '#4f75ff', '#00ccdd', '#7cf5ff'][i], label=colonnes[i])
+ax.set_yticks(range(4))
+ax.set_yticklabels([f"Segment {i}" for i in range(4)])
+ax.invert_yaxis()
+ax.set_title("Profil normalise des quatre segments clients")
+ax.set_xlabel("Valeur normalisee entre 0 et 1")
+ax.legend(ncol=4, fontsize=8)
+plt.tight_layout()
+plt.show()
+```
+
+À partir des centres dénormalisés, l'entreprise nomme chaque segment et associe une action : programme de fidélité premium pour les gros dépensiers, offres groupées pour les chasseurs de promotions, service client proactif et réduction du taux de retour pour les clients à risque, et parcours d'accueil pour les nouveaux curieux. Sans `inverse_transform`, cette restitution métier serait impossible à partir des seules coordonnées standardisées.
+
+## Limites structurelles et pont vers les autres méthodes
+
+L'inertie euclidienne impose une géométrie très contraignante : KMeans suppose des clusters **sphériques** (isotropes) de variances comparables, de tailles et de densités similaires, et sensibles aux valeurs aberrantes puisque la moyenne est attirée par les points extrêmes.
+
+Le bloc suivant illustre deux échecs typiques sur une même figure : deux croissants (`make_moons`) et deux nuages elliptiques étirés en diagonale construits avec une matrice de covariance non sphérique. Dans les deux cas, l'algorithme coupe les formes en morceaux arbitraires parce qu'aucune partition en boules ne peut les respecter.
+
+```python title="limites_kmeans.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.cluster import KMeans
+from sklearn.datasets import make_moons
+from sklearn.preprocessing import StandardScaler
+
+rng = np.random.default_rng(42)
+X_moons, y_moons = make_moons(n_samples=400, noise=0.06, random_state=42)
+ellipse1 = rng.multivariate_normal([-2, -2], [[2.0, 1.7], [1.7, 2.0]], 200)
+ellipse2 = rng.multivariate_normal([2, 2], [[2.0, 1.7], [1.7, 2.0]], 200)
+X_ell = np.vstack([ellipse1, ellipse2])
+y_ell = np.array([0] * 200 + [1] * 200)
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+for ax, (X, y_vrai, titre) in zip(axes, [
+    (X_moons, y_moons, "Croissants : nuage reel"),
+    (X_ell, y_ell, "Ellipses : nuage reel")
+]):
+    ax.scatter(X[:, 0], X[:, 1], c=y_vrai, cmap='coolwarm', s=18, alpha=0.8)
+    ax.set_title(titre)
+    ax.set_xlabel("Feature 1")
+    ax.set_ylabel("Feature 2")
+plt.tight_layout()
+plt.show()
+
+fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+for ax, X in zip(axes, [X_moons, X_ell]):
+    km = KMeans(n_clusters=2, init='k-means++', n_init=10, random_state=42).fit(X)
+    ax.scatter(X[:, 0], X[:, 1], c=km.labels_, cmap='coolwarm', s=18, alpha=0.8)
+    ax.scatter(km.cluster_centers_[:, 0], km.cluster_centers_[:, 1], c='#6439ff',
+               marker='X', s=140, edgecolor='white')
+    ax.set_title("Partition obtenue par K moyennes")
+    ax.set_xlabel("Feature 1")
+    ax.set_ylabel("Feature 2")
+plt.tight_layout()
+plt.show()
+
+centres_sans = KMeans(n_clusters=2, init='k-means++', n_init=10, random_state=42).fit(X_ell).cluster_centers_
+X_out = np.vstack([X_ell, [[12, 12], [13, 12], [12, 13]]])
+centres_avec = KMeans(n_clusters=2, init='k-means++', n_init=10, random_state=42).fit(X_out).cluster_centers_
+print("Centre superieur sans outliers :", np.round(centres_sans[1], 2))
+print("Centre superieur avec 3 outliers :", np.round(centres_avec[1], 2))
+```
+
+L'effet des trois outliers éloignés déplace visiblement le centroïde vers la région extrême, confirmant la fragilité de la moyenne. Pour traiter ces limites, le chapitre suivant introduit le clustering hiérarchique et DBSCAN, tandis que les modèles de mélange gaussien (GMM) remplacent les boules par des ellipses et que le spectral clustering exploite la connectivité du graphe de proximité. Pour des variables catégorielles, on se tournera vers une variante à modes (K modes) qui remplace la moyenne par le mode, ou vers un encodage adapté.
+
+## Pièges classiques et bonnes pratiques
+
+- **Appliquer `accuracy_score` sur les labels d'un clustering** : les numéros de clusters sont arbitraires. Utilisez `silhouette_score` sans vérité terrain, ou `adjusted_rand_score` si les vraies classes sont connues.
+- **Oublier `StandardScaler`** : la variable de plus grande amplitude dicte seule la distance et les centres ne reflètent plus les profils métier. Standardisez puis utilisez `inverse_transform` pour interpréter.
+- **Fixer `n_init=1` pour gagner du temps** : le risque de tomber dans un minimum local médiocre augmente fortement. Conservez `n_init=10`.
+- **Croire que l'inertie décroissante garantit le meilleur partitionnement** : la convergence est locale. Reliez toujours le choix de `K` à une métrique externe ou à une validation métier.
+- **Utiliser la silhouette sur des formes non convexes** : même une excellente séparation de croissants peut obtenir une silhouette modeste, car la métrique privilégie les boules compactes.
+
+<Callout type="warn">
+
+Ne lancez jamais KMeans sur des variables contenant des chaînes de caractères ou des catégories non ordonnées : la mise à jour du centroïde calcule une moyenne et échoue ou produit un résultat dépourvu de sens. Pour un mélange de types, encodez les variables avec soin ou choisissez une distance et un algorithme adaptés.
+
+</Callout>
+
+<Callout type="tip">
+
+Pour un très grand volume de données (des centaines de milliers de lignes), `MiniBatchKMeans` met à jour les centroïdes sur de petits lots aléatoires et réduit le coût à une passe quasi linéaire, avec une qualité très proche pour la segmentation exploratoire.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou attribut | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `KMeans` | Partitionne en `K` clusters par minimisation de l'inertie | `KMeans(n_clusters=4, init='k-means++', n_init=10, random_state=42)` |
+| `MiniBatchKMeans` | Variante stochastique pour grands volumes | `MiniBatchKMeans(n_clusters=20, random_state=42)` |
+| `cluster_centers_` | Coordonnées des centroïdes finaux | `scaler.inverse_transform(km.cluster_centers_)` |
+| `labels_` | Numéro de cluster de chaque observation | `pd.Series(km.labels_).value_counts()` |
+| `inertia_` | Somme des carrés des distances intra cluster | `print(km.inertia_)` |
+| `silhouette_score` | Qualité géométrique moyenne entre moins 1 et plus 1 | `silhouette_score(X_scaled, km.labels_)` |
+| `davies_bouldin_score` | Indice interne à minimiser | `davies_bouldin_score(X_scaled, labels)` |
+| `calinski_harabasz_score` | Indice interne à maximiser | `calinski_harabasz_score(X_scaled, labels)` |
+| `adjusted_rand_score` | Accord avec une vérité terrain, invariant par permutation | `adjusted_rand_score(y_vrai, labels)` |
+
+Points essentiels à retenir :
+
+- Le clustering découvre une structure sans étiquettes ; les numéros de clusters sont permutables et `accuracy_score` n'est pas une métrique valide.
+- L'algorithme de Lloyd alterne assignation au centre le plus proche et recalcul de la moyenne, ce qui garantit une inertie décroissante mais seulement un optimum local.
+- L'initialisation kmeans plus plus et `n_init=10` stabilisent la solution ; `StandardScaler` est indispensable et `inverse_transform` rend les centres interprétables.
+- La méthode du coude et la silhouette aident à choisir `K`, tandis que la géométrie sphérique exclut les formes allongées, les croissants et les densités très hétérogènes.
+
+**Livrable du chapitre :** vous êtes capable d'implémenter l'algorithme depuis sa définition mathématique, de choisir `K` de manière justifiée, de produire une segmentation clientèle interprétable en unités réelles et de diagnostiquer quand une autre famille de clustering s'impose.
+
+## Exercices d'application
+
+<Exercise n="1" title="Vérifier la convergence de Lloyd sur des blobs" level="Échauffement">
+
+Reprenez l'implémentation NumPy du cours et faites-la tourner sur `make_blobs(n_samples=250, centers=3, cluster_std=1.0, random_state=7)`. Affichez l'inertie à chaque itération et vérifiez qu'elle décroît puis se stabilise. Comparez le résultat final avec `KMeans(n_clusters=3, init='k-means++', n_init=10, random_state=42)` au moyen de `adjusted_rand_score`.
+
+</Exercise>
+
+<Solution>
+
+La boucle d'arrêt s'appuie sur `np.allclose` entre anciens et nouveaux centroïdes. Comme l'initialisation diffère entre les deux méthodes, `adjusted_rand_score` compare les partitions sans dépendre de la numérotation des groupes.
+
+```python title="correction_1.py"
+import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.datasets import make_blobs
+from sklearn.metrics import adjusted_rand_score
+
+rng = np.random.default_rng(7)
+X, _ = make_blobs(n_samples=250, centers=3, cluster_std=1.0, random_state=7)
+K = 3
+centres = X[rng.choice(len(X), size=K, replace=False)]
+inerties = []
+for it in range(1, 21):
+    dists = np.linalg.norm(X[:, None, :] - centres[None, :, :], axis=2)
+    labels = np.argmin(dists, axis=1)
+    inerties.append(float(np.sum(dists[np.arange(len(X)), labels] ** 2)))
+    nouveaux = np.array([X[labels == k].mean(axis=0) for k in range(K)])
+    if np.allclose(nouveaux, centres, atol=1e-6):
+        break
+    centres = nouveaux
+print("Inerties :", [round(v, 1) for v in inerties])
+km = KMeans(n_clusters=3, init='k-means++', n_init=10, random_state=42).fit(X)
+print("Iterations Lloyd :", it, "| Inertie Lloyd :", round(inerties[-1], 1))
+print("Inertie sklearn :", round(km.inertia_, 1))
+print("ARI entre les deux partitions :", round(adjusted_rand_score(labels, km.labels_), 4))
+```
+
+La suite d'inerties décroît puis se stabilise, et l'indice de Rand ajusté proche de 1 confirme que les deux algorithmes retrouvent la même partition malgré des centroïdes initiaux différents.
+
+</Solution>
+
+<Exercise n="2" title="Choisir K sur des clients simulés à trois profils" level="Application">
+
+Simulez 450 clients répartis en trois profils distincts sur trois variables (fréquence, panier, ancienneté). Pour `K` de 2 à 8, calculez l'inertie, la silhouette moyenne et l'indice de Davies Bouldin dans un pipeline standardisé. Affichez un tableau compact et concluez sur le `K` retenu.
+
+</Exercise>
+
+<Solution>
+
+On croise trois critères dont les sens de lecture diffèrent : la silhouette se maximise et le Davies Bouldin se minimise au même `K` lorsque les profils sont bien séparés. Le `Pipeline` garantit que la standardisation est refaite à chaque évaluation sans fuite.
+
+```python title="correction_2.py"
+import numpy as np
+import pandas as pd
+from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score, davies_bouldin_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+rng = np.random.default_rng(42)
+profils = [(9.0, 140.0, 40.0), (5.0, 30.0, 18.0), (1.5, 70.0, 8.0)]
+X = np.vstack([np.column_stack([
+    rng.normal(f, 0.8, 150), rng.normal(p, 10, 150), rng.normal(a, 3, 150)
+]) for f, p, a in profils])
+lignes = []
+for k in range(2, 9):
+    pipe = Pipeline([('scaler', StandardScaler()),
+                     ('km', KMeans(n_clusters=k, init='k-means++', n_init=10, random_state=42))])
+    pipe.fit(X)
+    Xs = pipe.named_steps['scaler'].transform(X)
+    lab = pipe.named_steps['km'].labels_
+    lignes.append({'K': k, 'Inertie': round(pipe.named_steps['km'].inertia_, 1),
+                   'Silhouette': round(silhouette_score(Xs, lab), 3),
+                   'Davies_Bouldin': round(davies_bouldin_score(Xs, lab), 3)})
+print(pd.DataFrame(lignes).to_string(index=False))
+```
+
+Le meilleur compromis apparaît pour `K = 3` : la silhouette y est maximale et l'indice de Davies Bouldin minimal, ce qui correspond exactement au nombre de profils simulés.
+
+</Solution>
+
+<Exercise n="3" title="Compression d'image par quantification de couleurs" level="Approfondissement">
+
+Créez une image synthétique de 120 sur 120 pixels composée de 6 couleurs franches réparties en formes géométriques (cercles et bandes). Aplatissez les pixels en un tableau de coordonnées RGB, appliquez `KMeans(n_clusters=3, init='k-means++', n_init=10, random_state=42)` puis reconstruisez l'image avec les centres arrondis. Affichez l'originale et la version compressée côte à côte, et imprimez le taux de réduction du nombre de couleurs distinctes.
+
+</Exercise>
+
+<Solution>
+
+Chaque pixel est un point de dimension 3 dont les coordonnées sont les intensités rouge, vert et bleu entre 0 et 255. Remplacer chaque pixel par le centroïde de son cluster réduit le nombre de couleurs de 6 à 3 tout en conservant la structure visuelle globale. On n'affiche pas d'axe ni de texte contenant un tiret.
+
+```python title="correction_3.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.cluster import KMeans
+
+n = 120
+yy, xx = np.mgrid[0:n, 0:n]
+image = np.zeros((n, n, 3), dtype=float)
+couleurs = np.array([[103, 57, 255], [79, 117, 255], [0, 204, 221],
+                     [124, 245, 255], [240, 240, 245], [40, 45, 70]], dtype=float)
+image[(xx - 35) ** 2 + (yy - 35) ** 2 < 28 ** 2] = couleurs[0]
+image[(xx - 88) ** 2 + (yy - 40) ** 2 < 24 ** 2] = couleurs[1]
+image[(yy > 75) & (yy < 95)] = couleurs[2]
+image[(xx > 95) & (yy > 75)] = couleurs[3]
+image[(xx < 12) | (xx > 112)] = couleurs[4]
+pixels = image.reshape(-1, 3)
+km = KMeans(n_clusters=3, init='k-means++', n_init=10, random_state=42).fit(pixels)
+compressee = np.clip(np.round(km.cluster_centers_[km.labels_]), 0, 255).reshape(n, n, 3).astype(np.uint8)
+print("Couleurs distinctes avant : 6 | apres :", len(np.unique(km.labels_)))
+print("Centres RGB approximes :")
+print(np.round(km.cluster_centers_, 1))
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+axes[0].imshow(image.astype(np.uint8))
+axes[0].set_title("Image originale a 6 couleurs")
+axes[1].imshow(compressee)
+axes[1].set_title("Image quantifiee a 3 couleurs")
+for ax in axes:
+    ax.axis('off')
+plt.tight_layout()
+plt.show()
+```
+
+La quantification réduit la palette de moitié tout en regroupant les teintes visuellement proches, exactement le principe utilisé pour compresser des images ou réduire la charge de rendu d'un site.
+
+</Solution>

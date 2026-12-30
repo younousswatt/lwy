@@ -1,0 +1,337 @@
+# NumPy : indexation, découpage et masques
+
+## Objectifs pédagogiques
+
+- Accéder à des éléments 1D, 2D et 3D par position positive ou négative et par tranches avec pas.
+- Distinguer une vue partagée, produite par le découpage de base, d'une copie indépendante produite par l'indexation avancée.
+- Sélectionner des lignes et des colonnes arbitraires avec des listes d'indices, `np.take` et `np.ix_`.
+- Construire et combiner des masques booléens avec `&`, `|` et `~`, en respectant les règles de précédence.
+- Remplacer des valeurs par condition avec `np.where` et `np.select`, et vérifier un ensemble de contraintes avec `np.all` et `np.any`.
+- Détecter et traiter les valeurs `NaN` avec `np.isnan` et `np.nan_to_num`, et localiser les positions avec `np.nonzero` et `np.flatnonzero`.
+- Appliquer un seuillage, une mise à zéro ciblée et un écrêtage avec `np.clip` sans boucle Python.
+
+## Prérequis
+
+Ce chapitre prolonge directement NumPy : création et structure des tableaux, dont vous devez maîtriser `shape`, `ndim`, `dtype`, `reshape` et le concept de vue mémoire. Il prépare les réductions et le broadcasting étudiés dans NumPy : vectorisation, broadcasting et algèbre linéaire, ainsi que le filtrage de DataFrames dans les modules Pandas. Tous les exemples sont autonomes et utilisent NumPy 2.4.
+
+## Indexation simple, indices négatifs et tranches
+
+L'accès à un élément suit la syntaxe `arr[i]` en une dimension et `arr[i, j]` en deux dimensions, où `i` est la ligne et `j` la colonne. En trois dimensions, `arr[i, j, k]` parcourt successivement les axes 0, 1 et 2. Un indice négatif compte depuis la fin : `-1` désigne le dernier élément de l'axe, `-2` l'avant dernier. Cette notation évite d'écrire `arr[len(arr) - 1]` et reste valide sur n'importe quelle taille de tableau.
+
+Le découpage, ou slicing, utilise la syntaxe `debut:fin:pas`. Les trois parties sont optionnelles : `arr[:]` sélectionne tout l'axe, `arr[::2]` prend un élément sur deux, `arr[::-1]` inverse l'ordre. La borne de début est incluse et la borne de fin est exclue, exactement comme pour les listes Python. Sur un tableau 2D, `arr[:2, 1:3]` extrait les deux premières lignes et les colonnes d'indice 1 et 2. Sur un tableau 3D, `arr[:, 0, ::-1]` sélectionne la première colonne du second axe pour toutes les tranches du premier axe, en inversant le dernier axe.
+
+Un point critique : le découpage de base renvoie une vue, pas une copie. Modifier `vue[0, 0] = 999` modifie l'élément correspondant du tableau d'origine. Ce comportement est volontaire pour éviter des allocations inutiles sur de grands tableaux, mais il exige de la vigilance lorsqu'une fonction reçoit un sous tableau en argument.
+
+```python title="indexation_et_tranches.py"
+import numpy as np
+
+v = np.arange(10)
+m = np.arange(12).reshape(3, 4)
+t = np.arange(24).reshape(2, 3, 4)
+
+print("v[-1] :", v[-1], "v[::2] :", v[::2].tolist(), "v[::-1][:3] :", v[::-1][:3].tolist())
+print("m[1, 2] :", m[1, 2], "m[-1, -1] :", m[-1, -1])
+print("m[:2, 1:3] :")
+print(m[:2, 1:3])
+print("t[:, 0, ::-1] :")
+print(t[:, 0, ::-1])
+
+sous_bloc = m[:2, :2]
+sous_bloc[0, 0] = 99
+print("m après modification de la vue :")
+print(m)
+```
+
+Le passage de `v[::-1]` à `v[::-1][:3]` illustre une composition de tranches : la première inverse le tableau, la seconde prend les trois premiers éléments du résultat inversé, soit les trois derniers de l'original dans l'ordre décroissant.
+
+## Vues et copies : comprendre le partage de mémoire
+
+Trois mécanismes produisent des comportements mémoire distincts, résumés dans le tableau suivant. Les confondre provoque des modifications involontaires ou des copies coûteuses sur des millions d'éléments.
+
+| Mécanisme | Type de résultat | `.base` non nul | Modification visible sur l'original |
+| --- | --- | --- | --- |
+| Découpage de base `arr[1:3, :2]` | Vue | Oui | Oui |
+| Indexation par liste `arr[[0, 2]]` | Copie | Non | Non |
+| Masque booléen `arr[masque]` | Copie | Non | Non |
+| `arr.copy()` | Copie explicite | Non | Non |
+
+L'attribut `.base` renvoie le tableau propriétaire de la mémoire lorsque l'objet courant est une vue, et `None` pour une copie indépendante. Une vue conserve également un pas mémoire, dit `strides`, qui décrit le nombre d'octets à sauter pour passer à l'élément suivant sur chaque axe : une colonne extraite par `arr[:, 0]` n'est pas contiguë en mémoire, ce qui peut ralentir certaines opérations par rapport à une copie contiguë.
+
+```python title="vues_et_copies.py"
+import numpy as np
+
+a = np.arange(12).reshape(3, 4)
+vue = a[0:2, 1:3]
+copie_fancy = a[[0, 2], :]
+copie_explicite = a.copy()
+vue[0, 0] = -5
+
+print(f"vue.base est a : {vue.base is a}")
+print(f"copie_fancy.base est None : {copie_fancy.base is None}")
+print(f"copie_explicite.base est None : {copie_explicite.base is None}")
+print(f"a[0, 1] après modification de la vue : {a[0, 1]}")
+print(f"copie_fancy[0, 1] inchangée : {copie_fancy[0, 1]}")
+```
+
+Règle pratique : si vous devez transmettre un sous ensemble à une fonction qui le modifie, ajoutez `.copy()` ; si vous lisez seulement un bloc contigu, laissez la vue pour économiser la mémoire.
+
+## Indexation avancée par listes d'indices
+
+L'indexation dite fancy indexing sélectionne des positions arbitraires au moyen d'une liste ou d'un tableau d'indices. Sur un vecteur, `v[[0, 3, 7]]` renvoie un nouveau vecteur de trois éléments ; l'ordre des indices est respecté et un indice peut même apparaître plusieurs fois. La fonction `np.take(v, indices)` exprime la même opération et accepte un paramètre `axis` pour les tableaux multidimensionnels.
+
+La combinaison de listes sur deux axes révèle une subtilité souvent mal comprise. L'expression `arr[[0, 2]][:, [1, 3]]` s'évalue en deux étapes : d'abord les lignes 0 et 2, puis les colonnes 1 et 3 du sous tableau, ce qui produit bien les quatre intersections. L'expression `arr[[0, 2], [1, 3]]`, avec une seule paire de listes séparées par une virgule, ne forme pas une grille : elle associe la ligne 0 à la colonne 1 puis la ligne 2 à la colonne 3, et renvoie seulement deux éléments. Pour obtenir directement la grille en une seule opération, on utilise `np.ix_(lignes, colonnes)` qui construit les deux tableaux d'indices broadcastables appropriés.
+
+| Expression | Résultat | Explication |
+| --- | --- | --- |
+| `arr[[0, 2], [1, 3]]` | 2 éléments | Appariement élément par élément des deux listes |
+| `arr[[0, 2]][:, [1, 3]]` | Grille 2 ligne sur 2 colonne | Deux indexations successives |
+| `arr[np.ix_([0, 2], [1, 3])]` | Grille 2 ligne sur 2 colonne | Construction directe d'un produit cartésien d'indices |
+
+```python title="fancy_indexing.py"
+import numpy as np
+
+v = np.array([10, 20, 30, 40, 50])
+a = np.arange(16).reshape(4, 4)
+lignes = [0, 2]
+colonnes = [1, 3]
+
+print("v[[0, 3, 3]] :", v[[0, 3, 3]].tolist())
+print("np.take(v, [4, 0]) :", np.take(v, [4, 0]).tolist())
+print("Appariement a[[0, 2], [1, 3]] :", a[[0, 2], [1, 3]].tolist())
+print("Deux étapes a[[0, 2]][:, [1, 3]] :")
+print(a[[0, 2]][:, [1, 3]])
+print("Produit avec np.ix_ :")
+print(a[np.ix_(lignes, colonnes)])
+```
+
+`np.ix_` devient indispensable dès que les listes de lignes et de colonnes sont calculées dynamiquement : il évite une étape intermédiaire et rend l'intention explicite.
+
+## Masques booléens et opérateurs logiques
+
+Un masque booléen est un tableau de même forme que le tableau cible, dont chaque valeur indique si l'élément correspondant est retenu. Les comparaisons vectorielles `>`, `<`, `>=`, `<=`, `==` et `!=` produisent directement un tel masque. On applique ensuite `arr[masque]` pour extraire une copie aplatie des éléments sélectionnés, quelle que soit la dimension d'origine.
+
+Pour combiner plusieurs conditions, on utilise les opérateurs bit à bit `&` (et), `|` (ou) et `~` (non), avec des parenthèses autour de chaque comparaison. Les parenthèses ne sont pas facultatives : en Python, les opérateurs `&` et `|` ont une précédence plus élevée que `>`, donc `a > 2 & b < 5` lève une `TypeError` ou donne un résultat trompeur. Les mots clés `and` et `or`, eux, évaluent la vérité globale d'un tableau et lèvent une `ValueError` dès que le tableau contient plusieurs éléments : ils n'existent pas pour le calcul élément par élément.
+
+```python title="masques_logiques.py"
+import numpy as np
+
+rng = np.random.default_rng(42)
+valeurs = rng.integers(0, 20, size=12)
+selectifs = (valeurs > 5) & (valeurs < 15)
+extremes = (valeurs <= 3) | (valeurs >= 17)
+ni_extremes = ~extremes
+
+print("Valeurs :", valeurs.tolist())
+print("Entre 6 et 14 :", valeurs[selectifs].tolist())
+print("Extremes :", valeurs[extremes].tolist())
+print("Ni extrêmes ni intermédiaires exclus :", valeurs[ni_extremes].shape)
+
+try:
+    valeurs[(valeurs > 5) and (valeurs < 15)]
+except ValueError as erreur:
+    print(f"Erreur attendue avec and : {erreur}")
+```
+
+Le masque booléen peut aussi s'appliquer à une seule dimension d'un tableau 2D : `matrice[matrice[:, 0] > 0, :]` conserve les lignes dont la première colonne est positive. Un masque de forme identique au tableau complet, lui, aplatit le résultat en un vecteur 1D.
+
+## Sélection conditionnelle avec where et select
+
+La fonction `np.where(condition, si_vrai, si_faux)` joue le rôle d'un opérateur ternaire vectoriel. Avec les trois arguments, elle choisit élément par élément entre deux tableaux ou deux constantes, ce qui remplace une boucle `if` par une seule opération compilée. Avec un seul argument, `np.where(condition)` renvoie les indices des positions vraies, équivalent à `np.nonzero(condition)`.
+
+Lorsque les règles dépassent deux branches, `np.select` évite d'imbriquer plusieurs `np.where`. On fournit une liste de conditions évaluées dans l'ordre et une liste de valeurs correspondantes ; le paramètre `default` couvre les éléments qui ne satisfont aucune condition. Les fonctions `np.all` et `np.any` complètent cet outillage pour vérifier qu'une propriété est vraie pour toutes les observations ou pour au moins une, avec un paramètre `axis` pour travailler par ligne ou par colonne.
+
+```python title="where_et_select.py"
+import numpy as np
+
+notes = np.array([12, 18, 7, 15, 9, 20])
+mentions = np.where(notes >= 16, "admis", "ajourné")
+delta = np.where(notes >= 10, notes - 10, 0)
+classe = np.select(
+    [notes >= 16, notes >= 10],
+    ["très bien", "passable"],
+    default="insuffisant",
+)
+
+print("Notes :", notes.tolist())
+print("Décision :", mentions.tolist())
+print("Points au dessus de 10 :", delta.tolist())
+print("Classe :", classe.tolist())
+print(f"Toutes les notes >= 10 : {np.all(notes >= 10)}")
+print(f"Au moins une note >= 18 : {np.any(notes >= 18)}")
+print(f"Chaque ligne contient une valeur >= 15 : {np.any(notes.reshape(2, 3) >= 15, axis=1)}")
+```
+
+Dans un pipeline de prétraitement, `np.where` sert par exemple à remplacer les valeurs manquantes par la médiane sans modifier le tableau original : `np.where(np.isnan(x), mediane, x)`.
+
+## Valeurs manquantes, positions et modification ciblée
+
+En NumPy, une valeur manquante flottante est représentée par `np.nan` (not a number). Toute comparaison avec `np.nan` est fausse, y compris `np.nan == np.nan`, ce qui interdit de détecter les manquantes par égalité. La fonction `np.isnan` fournit le masque correct, et `np.count_nonzero(np.isnan(arr))` ou `np.isnan(arr).sum()` donne le nombre d'éléments manquants. La fonction `np.nan_to_num(arr, nan=0.0, posinf=..., neginf=...)` remplace les valeurs non finies selon des règles explicites et renvoie un nouveau tableau.
+
+Pour connaître les positions des éléments qui vérifient une condition, `np.nonzero(masque)` renvoie un tuple de tableaux d'indices, un par dimension. Sur un vecteur, `np.flatnonzero(masque)` renvoie directement les indices plats, pratique pour tracer les lignes fautives d'un DataFrame.
+
+Enfin, l'affectation avec masque permet de transformer un tableau sur place sans boucle : `arr[arr < 0] = 0` met à zéro les valeurs négatives, un seuillage maintient uniquement les coefficients au dessus d'un seuil, et `np.clip(arr, bas, haut)` borne les valeurs dans un intervalle, une opération courante pour limiter les valeurs aberrantes ou stabiliser une fonction d'activation.
+
+```python title="nan_positions_clip.py"
+import numpy as np
+
+x = np.array([2.0, np.nan, -4.0, 7.0, np.nan, 15.0, -1.0])
+masque_nan = np.isnan(x)
+propre = np.nan_to_num(x, nan=0.0)
+corrige = propre.copy()
+corrige[corrige < 0] = 0
+borne = np.clip(corrige, 0, 10)
+positions = np.flatnonzero(masque_nan)
+
+matrice = np.array([[0, 3], [5, 0]])
+lignes, colonnes = np.nonzero(matrice)
+
+print(f"Nombre de NaN : {np.count_nonzero(masque_nan)}")
+print("Valeurs remplacées puis mises à zéro :", corrige.tolist())
+print("Après clip entre 0 et 10 :", borne.tolist())
+print("Positions des NaN :", positions.tolist())
+print("Positions non nulles de la matrice :", list(zip(lignes.tolist(), colonnes.tolist())))
+```
+
+Ces opérations forment le socle du nettoyage vectorisé que vous retrouverez dans les DataFrames Pandas et dans la préparation des caractéristiques des modèles.
+
+## Pièges classiques et bonnes pratiques
+
+- Modifier une vue de découpage en croyant travailler sur une copie : utilisez `.base` pour vérifier, ou `.copy()` avant toute écriture.
+- Employer `and`, `or` ou `not` sur des tableaux NumPy : ces opérateurs agissent sur la vérité globale et lèvent une `ValueError`. Utilisez toujours `&`, `|` et `~` avec des parenthèses.
+- Oublier les parenthèses autour des comparaisons combinées : la précédence de `&` sur `>` change silencieusement le sens de l'expression.
+- Confondre `arr[[0, 2], [1, 3]]` avec une sélection de grille : employez `np.ix_` pour un produit cartésien de lignes et de colonnes.
+- Tester la présence de valeurs manquantes par `arr == np.nan` : cette comparaison est toujours fausse. Utilisez `np.isnan` sur les flottants, ou `pd.isna` sur les DataFrames.
+- Extraire un masque 2D puis réaffecter un vecteur de forme différente : le résultat d'un masque booléen est aplati, sa forme ne correspond plus à celle du tableau d'origine.
+
+<Callout type="warn">
+
+Une affectation sur une vue, par exemple `sous = grand[::2]` puis `sous[:] = 0`, efface la moitié du tableau d'origine. Avant toute écriture sur un sous tableau issu d'un découpage, demandez-vous explicitement si la modification doit être propagée ou isolée par `.copy()`.
+
+</Callout>
+
+<Callout type="tip">
+
+En cas de doute sur une condition composée, affichez d'abord le masque booléen lui même et son nombre de valeurs vraies avec `masque.sum()`. Vous vérifiez ainsi la sélection avant de l'appliquer à des millions d'éléments.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou syntaxe | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `arr[i, j]` | Accès à un élément par position | `m[-1, 0]` |
+| `arr[debut:fin:pas]` | Découpage renvoyant une vue | `v[::2]`, `v[::-1]` |
+| `arr.copy()` | Copie indépendante de la mémoire | `bloc = a[:2].copy()` |
+| `arr[[0, 2]]`, `np.take` | Indexation avancée renvoyant une copie | `np.take(v, [0, 2])` |
+| `np.ix_` | Produit cartésien de lignes et de colonnes | `a[np.ix_(lignes, colonnes)]` |
+| `&`, `|`, `~` | Combinaison élément par élément de masques | `(x > 0) & (x < 10)` |
+| `np.where` | Ternaire vectoriel ou indices des vrais | `np.where(x > 0, x, 0)` |
+| `np.select` | Choix parmi plusieurs conditions ordonnées | `np.select(conds, choix, default=0)` |
+| `np.all`, `np.any` | Vérification globale ou par axe | `np.all(x >= 0)` |
+| `np.isnan`, `np.nan_to_num` | Détection et remplacement des valeurs manquantes | `np.nan_to_num(x, nan=0.0)` |
+| `np.nonzero`, `np.flatnonzero` | Positions des éléments non nuls ou vrais | `np.flatnonzero(masque)` |
+| `np.clip` | Bornage des valeurs dans un intervalle | `np.clip(x, 0, 1)` |
+
+Points essentiels à retenir :
+
+- Le découpage de base renvoie une vue ; l'indexation par liste et par masque booléen renvoie une copie.
+- Les combinaisons de comparaisons exigent `&`, `|`, `~` et des parenthèses, jamais `and` ou `or`.
+- `np.where` et `np.select` remplacent les branches conditionnelles Python par des calculs vectorisés.
+- `np.nan` n'est jamais égal à lui même : seul `np.isnan` détecte correctement les valeurs manquantes.
+- L'affectation par masque et `np.clip` permettent de nettoyer un tableau sur place sans boucle ni copie superflue.
+
+Le livrable de ce chapitre est la capacité à extraire, filtrer et corriger n'importe quel sous ensemble d'un tableau de façon prédictible : vous savez anticiper les copies, éviter les effets de bord et exprimer des règles de nettoyage en quelques lignes lisibles. La suite abordera le broadcasting et l'algèbre linéaire dans NumPy : vectorisation, broadcasting et algèbre linéaire.
+
+## Exercices d'application
+
+<Exercise n="1" title="Découper et isoler une copie" level="Échauffement">
+
+Créez un tableau de 4 lignes et 5 colonnes contenant les entiers de 0 à 19. Extrayez les lignes d'indice 1 et 3 ainsi que les colonnes d'indice 0, 2 et 4 avec `np.ix_`, puis construisez une vue des deux premières lignes et deux premières colonnes. Modifiez le premier élément de cette vue, affichez le tableau initial et confirmez que la sélection issue de `np.ix_` n'a pas été affectée.
+
+</Exercise>
+
+<Solution>
+
+`np.ix_` produit une copie indépendante des intersections demandées, tandis que le découpage `[:2, :2]` partage la mémoire du tableau initial. La comparaison des deux résultats rend le comportement visible.
+
+```python title="ix_et_vue.py"
+import numpy as np
+
+a = np.arange(20).reshape(4, 5)
+selection = a[np.ix_([1, 3], [0, 2, 4])].copy()
+vue = a[:2, :2]
+vue[0, 0] = -1
+
+print("Tableau initial après modification :")
+print(a)
+print("Sélection ix_ inchangée :")
+print(selection)
+print(f"Vue partage la mémoire : {vue.base is a}")
+```
+
+</Solution>
+
+<Exercise n="2" title="Classifier des coefficients par seuil" level="Application">
+
+Générez 12 coefficients gaussiens de moyenne 0 et d'écart type 1,5 avec `default_rng(11)` et arrondissez les à deux décimales. À l'aide de `np.select`, attribuez l'étiquette « nul » aux valeurs exactement égales à 0, « bruit » aux valeurs de valeur absolue strictement inférieure à 0,5 et « signal » aux autres. Mettez ensuite à zéro les coefficients de bruit par masque booléen, puis appliquez `np.clip` pour borner les valeurs entre moins 1 et 1. Affichez les classes, le tableau corrigé et le nombre de valeurs non nulles.
+
+</Exercise>
+
+<Solution>
+
+La fonction `np.select` évalue les conditions dans l'ordre fourni : un coefficient nul est donc classé avant tout test de seuil. Le masque booléen `bruit` sert ensuite à remettre à zéro les valeurs fautives sur place, puis `np.clip` borne la plage restante.
+
+```python title="seuillage_coefficients.py"
+import numpy as np
+
+rng = np.random.default_rng(11)
+coefficients = np.round(rng.normal(0, 1.5, size=12), 2)
+conditions = [coefficients == 0, np.abs(coefficients) < 0.5]
+etiquettes = ["nul", "bruit"]
+classes = np.select(conditions, etiquettes, default="signal")
+
+bruit = np.abs(coefficients) < 0.5
+coefficients[bruit] = 0.0
+propre = np.clip(coefficients, -1.0, 1.0)
+
+print("Coefficients initiaux :", coefficients.tolist())
+print("Classes :", classes.tolist())
+print("Après clip :", propre.tolist())
+print(f"Nombre de valeurs non nulles : {np.count_nonzero(propre)}")
+```
+
+</Solution>
+
+<Exercise n="3" title="Nettoyer des mesures manquantes et aberrantes" level="Approfondissement">
+
+Générez un vecteur de 200 mesures gaussiennes de moyenne 50 et d'écart type 10 avec `default_rng(5)`. Injectez 12 valeurs `np.nan` à des positions tirées au hasard et 5 valeurs aberrantes égales à 999. Remplacez les `NaN` par la médiane des valeurs valides, bornez l'ensemble entre 20 et 80 avec `np.clip`, puis affichez le nombre de positions modifiées, la médiane avant et après, et les cinq premières valeurs corrigées.
+
+</Exercise>
+
+<Solution>
+
+La médiane doit être calculée sur les seules valeurs finies avant tout remplacement, sans quoi `np.median` renvoie `np.nan`. Le comptage des positions avant et après permet de vérifier que les deux familles d'anomalies ont bien été traitées.
+
+```python title="nettoyage_mesures.py"
+import numpy as np
+
+rng = np.random.default_rng(5)
+mesures = rng.normal(50, 10, size=200)
+positions_nan = rng.choice(200, size=12, replace=False)
+positions_aberrantes = rng.choice(200, size=5, replace=False)
+mesures[positions_nan] = np.nan
+mesures[positions_aberrantes] = 999.0
+
+valides = mesures[~np.isnan(mesures)]
+mediane = np.median(valides)
+nettoyees = np.nan_to_num(mesures, nan=mediane)
+nettoyees = np.clip(nettoyees, 20, 80)
+
+print(f"NaN détectés : {np.count_nonzero(np.isnan(mesures))}")
+print(f"Médiane des valeurs valides : {mediane:.2f}")
+print(f"Médiane après nettoyage : {np.median(nettoyees):.2f}")
+print(f"Valeurs hors plage restantes : {np.count_nonzero((nettoyees < 20) | (nettoyees > 80))}")
+print("Cinq premières valeurs :", np.round(nettoyees[:5], 2).tolist())
+```
+
+</Solution>

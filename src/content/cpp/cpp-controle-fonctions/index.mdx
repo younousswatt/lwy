@@ -109,6 +109,47 @@ Une fonction isolée se teste pour un cas normal, ses limites et ses entrées in
 Choisissez un retour qui exprime clairement le résultat. Une fonction qui calcule une valeur ne devrait pas afficher elle-même cette valeur : séparez calcul et présentation.
 </Callout>
 
+## Définir une fonction à partir de son contrat
+
+Une fonction nomme une opération et cache ses détails d'implémentation. Son contrat décrit ce qu'elle accepte, ce qu'elle renvoie et les effets qu'elle peut produire. Pour une fonction qui calcule une moyenne, précisez par exemple que la collection doit être non vide; sinon, une division par zéro ou un résultat inventé serait possible.
+
+```cpp
+#include <numeric>
+#include <stdexcept>
+#include <vector>
+
+double moyenne(const std::vector<int>& valeurs)
+{
+    if (valeurs.empty()) {
+        throw std::invalid_argument("La liste ne peut pas être vide.");
+    }
+    const long long somme = std::accumulate(valeurs.begin(), valeurs.end(), 0LL);
+    return static_cast<double>(somme) / static_cast<double>(valeurs.size());
+}
+```
+
+`const std::vector<int>&` évite de copier le conteneur et interdit à la fonction de le modifier. `0LL` force une accumulation dans un entier plus large que `int`; le cast précède la division pour obtenir une valeur réelle.
+
+```output
+moyenne de 10, 12 et 14 : 12
+```
+
+### Contre-exemple : paramètre modifié sans que l'appelant le sache
+
+Passer un conteneur par valeur crée une copie. Cela peut être correct si la fonction doit posséder et transformer son propre exemplaire, mais c'est inutile pour une simple lecture. À l'inverse, accepter une référence non constante pour une fonction qui ne modifie rien cache une possibilité d'effet de bord.
+
+Choisissez :
+
+- `T valeur` pour une petite valeur copiée ou une propriété transférée;
+- `const T&` pour lire un gros objet existant;
+- `T&` lorsque la modification de l'objet appelant est une partie claire du contrat.
+
+### Conditions, fonctions et tests
+
+Un prédicat est une fonction qui répond à une question vraie/fausse. Le nom doit annoncer cette question : `est_disponible(livre)` est plus explicite qu'un booléen `test`. Une lambda sert à écrire un prédicat local, par exemple pour filtrer les livres disponibles.
+
+Pour chaque fonction, testez au moins une valeur normale, une limite et une entrée invalide. Une fonction qui renvoie zéro sur erreur sans documenter cette convention est ambiguë : zéro peut aussi être une valeur métier valide. Utilisez un contrat explicite, un type de résultat adapté ou une exception pour une violation du contrat.
+
 ## Erreurs fréquentes
 
 **Renvoyer une référence vers une variable locale**
@@ -156,3 +197,9 @@ Une interface possible est `void afficher(const std::string& texte, bool nouvell
 ## Livrable
 
 Une petite bibliothèque de fonctions testables pour filtrer, agréger et formater des données de bibliothèque.
+
+## Executer les exercices C++ sous Windows
+
+Depuis le terminal integre de VS Code, compilez le fichier correspondant avec `g++ .\controle.cpp -std=c++20 -Wall -Wextra -o .\controle.exe`, puis lancez `.\controle.exe`. Si l'exercice lit une entree, fournissez-la dans le terminal et comparez la sortie aux cas limites decrits dans le cours.
+
+Pour suivre les appels de fonctions dans VS Code, configurez le debogueur C++ avec le compilateur reellement installe. N'utilisez pas une configuration MSVC si vous compilez avec MinGW.

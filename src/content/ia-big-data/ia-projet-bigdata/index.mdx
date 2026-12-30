@@ -1,0 +1,55 @@
+# Projet intégrateur : analyse Big Data de bout en bout
+
+## Mission
+
+Réaliser une chaîne analytique reproductible sur des transactions synthétiques de plusieurs mois. Le résultat doit démontrer ingestion, contrôles qualité, agrégation et restitution sans charger toutes les données en mémoire.
+
+## Architecture du projet
+
+Séparez données brutes, sorties validées, code et rapports. Enregistrez les données brutes avec un identifiant de lot et ne modifiez jamais silencieusement une source. Définissez une convention de schéma, fuseau horaire, devise et politique de doublons avant de calculer les indicateurs.
+
+## Générer et agréger par lots
+
+```python title="analyse_par_lots.py"
+import pandas as pd
+
+totaux = {}
+for lot in pd.read_csv(
+    "transactions.csv",
+    usecols=["date", "region", "montant"],
+    parse_dates=["date"],
+    chunksize=50_000,
+):
+    lot = lot.dropna(subset=["date", "region", "montant"])
+    lot = lot.loc[lot["montant"] >= 0].copy()
+    lot["mois"] = lot["date"].dt.to_period("M").astype(str)
+    part = lot.groupby(["mois", "region"])["montant"].sum()
+    for cle, valeur in part.items():
+        totaux[cle] = totaux.get(cle, 0) + valeur
+
+resume = pd.Series(totaux, name="chiffre_affaires").sort_index()
+print(resume.head())
+```
+
+```output
+mois     région
+2026-01  Dakar     125430.50
+         Thiès      78320.00
+2026-02  Dakar     131200.00
+         Thiès      80450.25
+Name: chiffre_affaires, dtype: float64
+```
+
+Ces montants illustrent le format du rapport ; ils dépendent du jeu de données. Pour de très gros lots, écrivez les agrégations partielles en Parquet au lieu de conserver un dictionnaire volumineux.
+
+## Contrôles et restitution
+
+Comparez nombre de lignes lues, rejetées et produites. Vérifiez que les totaux sont cohérents entre partitions, que les dates couvrent la période attendue et qu'aucune région inconnue n'est apparue. Produisez un rapport avec volumes, chiffre d'affaires, moyenne et alertes de qualité.
+
+## Livrables et critères
+
+Remettez le code, un environnement documenté, des données synthétiques ou instructions de génération, un rapport de validation et une commande unique de reproduction. La solution doit fonctionner sur un petit échantillon local et expliquer comment la même logique évoluerait vers Parquet et Spark.
+
+## Extension
+
+Ajoutez une requête SQL sur les résultats agrégés, une visualisation temporelle et un contrôle qui échoue lorsque le total des lignes rejetées dépasse un seuil défini.

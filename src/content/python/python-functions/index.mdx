@@ -546,79 +546,7 @@ Créez une bibliothèque de fonctions utilitaires avec au moins 5 fonctions :
 Chaque fonction doit avoir une docstring.
 </Exercise>
 
-<Solution>
-```python
-def somme(*nombres):
-    """
-    Calcule la somme de nombres.
 
-    Args:
-        *nombres: Nombres à additionner
-
-    Returns:
-        La somme des nombres
-    """
-    return sum(nombres)
-
-def moyenne(*nombres):
-    """
-    Calcule la moyenne de nombres.
-
-    Args:
-        *nombres: Nombres pour calculer la moyenne
-
-    Returns:
-        La moyenne des nombres
-    """
-    if not nombres:
-        return 0
-    return sum(nombres) / len(nombres)
-
-def maximum(*nombres):
-    """
-    Trouve le maximum de nombres.
-
-    Args:
-        *nombres: Nombres à comparer
-
-    Returns:
-        Le maximum des nombres
-    """
-    return max(nombres) if nombres else None
-
-def minimum(*nombres):
-    """
-    Trouve le minimum de nombres.
-
-    Args:
-        *nombres: Nombres à comparer
-
-    Returns:
-        Le minimum des nombres
-    """
-    return min(nombres) if nombres else None
-
-def est_pair(nombre):
-    """
-    Vérifie si un nombre est pair.
-
-    Args:
-        nombre: Nombre à vérifier
-
-    Returns:
-        True si le nombre est pair, False sinon
-    """
-    return nombre % 2 == 0
-
-# Tests
-print(somme(1, 2, 3, 4, 5))      # 15
-print(moyenne(1, 2, 3, 4, 5))   # 3.0
-print(maximum(1, 2, 3, 4, 5))   # 5
-print(minimum(1, 2, 3, 4, 5))   # 1
-print(est_pair(4))               # True
-print(est_pair(7))               # False
-```
-</Solution>
 
 ## Livrable
 
@@ -658,3 +586,9 @@ Créez une bibliothèque de fonctions utilitaires en Python. La bibliothèque do
 - [PEP 257 - Docstring Conventions](https://peps.python.org/pep-0257/) : Conventions pour les docstrings.
 - [Real Python - Decorators](https://realpython.com/primer-on-python-decorators/) : Guide sur les décorateurs.
 - [Python Lambda Functions](https://www.w3schools.com/python/python_lambda.asp) : Tutoriel sur les fonctions lambda.
+
+## Tester les fonctions sous Windows
+
+Enregistrez les exemples dans `fonctions.py` et executez `py .\fonctions.py` depuis le terminal PowerShell du dossier. Pour diagnostiquer un resultat inattendu, posez un point d'arret sur l'appel, puis `F5` et **Step Into** pour entrer dans la fonction.
+
+Testez chaque fonction avec un cas normal, une borne et une entree invalide. Les chemins de fichiers transmis a une fonction sont plus fiables lorsqu'ils sont construits avec `pathlib.Path` plutot qu'avec des separateurs ecrits a la main.

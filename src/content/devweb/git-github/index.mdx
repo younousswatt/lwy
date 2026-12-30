@@ -575,55 +575,7 @@ Publiez votre portfolio complet sur GitHub Pages avec le workflow suivant :
 Le portfolio doit être responsive et contenir du contenu réel (CV, projets, contact).
 </Exercise>
 
-<Solution>
-```bash
-# Structure du projet :
-portfolio/
-├── index.html
-├── about.html
-├── projects.html
-├── contact.html
-├── css/
-│   └── style.css
-├── js/
-│   └── main.js
-├── images/
-│   └── photo.jpg
-└── .gitignore
 
-# .gitignore
-node_modules/
-.env
-*.log
-.DS_Store
-Thumbs.db
-
-# Initialisation Git
-cd portfolio
-git init
-git add .
-git commit -m "Add complete portfolio with all pages"
-
-# Lier à GitHub
-git remote add origin https://github.com/VOTRE_UTILISATEUR/portfolio.git
-git push -u origin main
-```
-
-Sur GitHub :
-1. Allez dans Settings → Pages
-2. Source : Deploy from a branch
-3. Branch : main, Folder : /root
-4. Cliquez on Save
-
-Le site sera accessible à : https://VOTRE_UTILISATEUR.github.io/portfolio/
-
-Vérifiez :
-- Toutes les pages sont accessibles
-- Les styles sont chargés
-- Les scripts fonctionnent
-- Les images s'affichent
-- Le site est responsive
-</Solution>
 
 ## Livrable
 
@@ -675,3 +627,14 @@ Publiez votre portfolio complet sur GitHub Pages. Le portfolio doit inclure :
 - [Learn Git Branching](https://learngitbranching.js.org/) : Guide interactif pour apprendre Git et les branches.
 - [GitHub Pages Documentation](https://docs.github.com/en/pages) : Documentation officielle de GitHub Pages.
 - [Pro Git Book](https://git-scm.com/book/fr/v2) : Livre complet sur Git, disponible gratuitement en ligne.
+
+## Commandes Git dans PowerShell
+
+Ouvrez le dossier du depot dans VS Code et utilisez son terminal PowerShell. Avant une operation, verifiez toujours le depot et les changements :
+
+```powershell
+git status
+git diff
+```
+
+Les commandes Git restent identiques sous Windows; utilisez `\` pour les chemins PowerShell et gardez les fins de ligne coherentes avec `core.autocrlf`. Pour une commande refusee, verifiez `git --version`, le dossier courant et l'identite configuree avec `git config --list`.

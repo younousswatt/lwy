@@ -146,6 +146,51 @@ En développement, les exceptions PDO sont utiles pour diagnostiquer le problèm
 Ne concaténez jamais une valeur de formulaire dans une requête SQL. Une injection SQL peut lire, modifier ou supprimer les données. Utilisez PDO et des paramètres pour les valeurs, et une liste blanche pour les identifiants SQL dynamiques.
 </Callout>
 
+## Comprendre ce qu'une requête préparée protège
+
+PDO est l'interface PHP pour communiquer avec une base de données. Une requête préparée sépare la structure SQL des valeurs fournies : le serveur traite le texte SQL comme une requête et les paramètres comme des données. Cela évite de construire une commande en concaténant une entrée.
+
+```php
+$requete = $pdo->prepare(
+    'SELECT id, titre FROM livres WHERE auteur_id = :auteur_id'
+);
+$requete->execute(['auteur_id' => $auteurId]);
+$livres = $requete->fetchAll();
+```
+
+Le paramètre représente une valeur, pas un nom de colonne ou un mot-clé. Pour un tri choisi par l'utilisateur, associez un choix autorisé à une colonne connue côté serveur; un paramètre PDO ne peut pas remplacer arbitrairement `ORDER BY titre`.
+
+### Contre-exemple : concaténer une valeur SQL
+
+```php
+$sql = "SELECT * FROM livres WHERE titre = '$titre'";
+```
+
+Le contenu de `$titre` devient une partie du texte SQL. Des guillemets inattendus peuvent modifier le sens de la requête. Préparez la requête et transmettez le titre comme paramètre.
+
+### Transactions et cohérence
+
+Une transaction regroupe plusieurs opérations qui doivent réussir ou échouer ensemble. Pour emprunter un livre, l'enregistrement de l'emprunt et la mise à jour de la disponibilité doivent rester cohérents. Si la seconde opération échoue, annulez la première plutôt que de conserver un état partiel.
+
+```php
+$pdo->beginTransaction();
+try {
+    // Vérifier la disponibilité puis enregistrer l'emprunt.
+    $pdo->commit();
+} catch (Throwable $erreur) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    throw $erreur;
+}
+```
+
+La transaction ne remplace ni les contraintes de clés ni la validation d'entrée. Elle protège un groupe d'opérations contre un état partiellement enregistré.
+
+### Connexion et erreurs
+
+Une connexion échouée peut venir d'un service MySQL arrêté, d'un port différent ou d'un nom de base incorrect. En développement, affichez un message qui aide à vérifier ces points; ne publiez ni mot de passe ni chaîne de connexion complète dans une réponse HTTP.
+
 ## Erreurs fréquentes
 
 **Ne pas démarrer MySQL**

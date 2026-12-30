@@ -127,6 +127,28 @@ Les durées d'inactivité, la rotation de session et la suppression côté serve
 L'authentification ne donne pas automatiquement accès à toutes les ressources. Vérifiez l'identité, puis les autorisations sur chaque opération et chaque ligne de données concernée.
 </Callout>
 
+## Comprendre l'identité et la session
+
+Une session associe un identifiant opaque conservé dans un cookie à des données côté serveur. Le cookie n'est pas un endroit sûr pour stocker directement un mot de passe ou des droits modifiables. À chaque requête protégée, le serveur doit retrouver l'utilisateur et vérifier l'autorisation nécessaire pour l'action demandée.
+
+Une connexion réussie doit vérifier le mot de passe avec `password_verify`, puis renouveler l'identifiant de session. Le renouvellement empêche de conserver un identifiant choisi avant l'authentification.
+
+### Contre-exemple : stocker ou comparer un mot de passe brut
+
+Enregistrer le mot de passe en clair permet à toute personne qui lit la base de le connaître. Le hachage dédié aux mots de passe (`password_hash`) ajoute un sel et un coût de calcul adaptés. À la connexion, comparez le candidat avec `password_verify`; ne comparez pas deux chaînes de mot de passe brut.
+
+Ne mettez pas seulement un lien « admin » dans le menu en guise de contrôle. Un visiteur peut demander directement l'URL; le serveur doit vérifier la session et le droit sur chaque requête sensible.
+
+### CSRF et origine d'une action
+
+Un cookie de session est envoyé automatiquement par le navigateur. Un site tiers peut donc tenter de provoquer une requête vers votre application. Un jeton CSRF imprévisible, lié à la session et vérifié lors des opérations modifiant les données, aide à s'assurer que le formulaire vient de votre application.
+
+Les attributs `SameSite` et `HttpOnly` du cookie renforcent la protection, mais ne remplacent pas le jeton pour toutes les situations. `HttpOnly` empêche la lecture du cookie par JavaScript; il ne corrige pas une faille XSS dans la page.
+
+### Déconnexion et durée de vie
+
+Une déconnexion doit supprimer les données de session côté serveur et invalider le cookie avec les mêmes paramètres de chemin et de domaine. Effacer uniquement une variable d'affichage n'invalide pas la session. Prévoyez aussi un délai d'inactivité adapté au risque.
+
 ## Erreurs fréquentes
 
 **Stocker le mot de passe directement**

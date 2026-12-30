@@ -1,128 +1,93 @@
 # LWY — Learn With Yunus
 
-LWY est un espace pédagogique consacré à l'algorithmique, à la programmation et au développement logiciel et web. Le projet propose des parcours progressifs et rigoureux pour apprendre à raisonner, écrire des programmes et réaliser des applications, du niveau débutant à intermédiaire.
+LWY est une plateforme pédagogique en français pour apprendre l’algorithmique, la programmation et le développement web à travers des parcours structurés, des exemples exécutables et des projets.
 
-## Philosophie pédagogique
+Le projet est créé par **Younouss Watt**, étudiant ingénieur en IA et Big Data à l’ESMT Dakar.
 
-Chaque module associe des objectifs observables, des explications précises, des exemples concrets, des exercices gradués et un livrable. La progression développe la logique algorithmique et la résolution de problèmes, puis les bases de la programmation et leur mise en pratique dans des projets. Elle privilégie la compréhension des fondements avant d'aborder les abstractions, et chaque notion est définie avant d'être utilisée.
+## Parcours
 
-## Parcours disponibles
+| Parcours | Modules disponibles | Contenu |
+| --- | ---: | --- |
+| Développement web | 14 | HTML, CSS, JavaScript, Git et projet final |
+| Python | 9 | Bases du langage, structures de données, programmation orientée objet et projet |
+| Python pour l’IA et le Big Data | 15 sur 44 | Fondations Python et visualisation; les autres modules sont indiqués « À venir » |
+| Angular | 8 | TypeScript, composants, services, formulaires, routage, RxJS et tests |
+| PHP | 8 | PHP, XAMPP, formulaires, MySQL/PDO, sessions et projet |
+| C | 8 | Fondamentaux, mémoire, pointeurs, fichiers et projet |
+| C++ | 8 | C++ moderne, classes, RAII, STL, templates et tests |
+| Java | À venir | Parcours en préparation |
 
-### Développement web (14 modules)
-1. Fondamentaux du web
-2. HTML — Structure
-3. HTML — Formulaires
-4. CSS — Bases
-5. CSS — Mise en page
-6. CSS — Avancé
-7. JavaScript — Bases
-8. JavaScript — Structures de données
-9. JavaScript — DOM
-10. JavaScript — Asynchrone et API
-11. JavaScript — Moderne
-12. Git et GitHub
-13. Qualité web
-14. Projet final — Bibliothèque de films
+Les parcours accessibles contiennent **70 modules**. Les contenus IA/Big Data marqués « À venir » ne sont pas encore accessibles.
 
-### Python (9 modules)
-Fondamentaux, programmation orientée objet, packages et projet final CLI.
+## Fonctionnalités
 
-### Angular (8 modules)
-TypeScript, composants, services, formulaires, routage, RxJS, tests et tableau de bord.
+- Parcours et modules présentés sous forme de cartes interactives avec logos.
+- Thèmes clair, sombre et système.
+- Navigation de cours avec sommaire, progression et passage au chapitre suivant.
+- Exemples de code formatés comme dans un éditeur, avec copie en un clic et sorties affichées.
+- Exercices, défis sans solution affichée et QCM en fin de module.
+- Exemples contextualisés au Sénégal et instructions adaptées à Windows dans les cours concernés.
 
-### PHP (8 modules)
-Parcours complet avec Apache, PHP et MySQL dans XAMPP, depuis la première page jusqu'à une bibliothèque web :
+## Technologies
 
-1. Démarrage avec XAMPP et cycle d'une requête
-2. Variables, types, contrôle et fonctions
-3. Formulaires et validation serveur
-4. MySQL et accès aux données avec PDO
-5. CRUD et pagination
-6. Sessions, authentification et protection CSRF
-7. Architecture, Composer, tests et déploiement
-8. Projet final : bibliothèque PHP/MySQL
+- React 18 et Vite 6
+- React Router 6
+- MDX 3 pour les cours
+- Lucide React pour les icônes
 
-Les exercices incluent des corrigés avec exemples PHP, SQL, HTML et configuration. Les exemples utilisent requêtes préparées, validation côté serveur, échappement HTML et protections de session ; adaptez toujours les identifiants et configurations à votre environnement, sans publier de secrets.
-
-### C (8 modules)
-Compilation, fonctions, tableaux, pointeurs, mémoire, fichiers et projet final.
-
-### C++ (8 modules)
-C++ moderne, classes, RAII, STL, templates, tests et projet final.
-
-### Parcours à venir
-- Java
-
-## Lancer en local
+## Démarrer en local
 
 Prérequis : Node.js 20 ou ultérieur et npm.
 
-```sh
-npm install
+```bash
+git clone https://github.com/younousswatt/lwy.git
+cd lwy
+npm ci
 npm run dev
 ```
 
-Pour vérifier le build de production :
+Vite affiche l’adresse locale à ouvrir dans le navigateur.
 
-```sh
+Pour générer et prévisualiser le build de production :
+
+```bash
 npm run build
 npm run preview
 ```
 
-### Environnement du parcours PHP
+## Exécuter les exercices PHP sous Windows
 
-Pour exécuter les exercices PHP, installez XAMPP avec Apache, PHP et MySQL/MariaDB, démarrez Apache et MySQL depuis le panneau XAMPP, puis placez les fichiers de cours dans un sous-dossier de `htdocs` (par exemple `C:\xampp\htdocs\bibliotheque`). Ouvrez les pages par `http://localhost/bibliotheque/` ; ne lancez pas les scripts PHP en ouvrant directement les fichiers dans le navigateur.
+Installez XAMPP avec Apache, PHP et MySQL/MariaDB. Démarrez Apache et MySQL depuis le panneau XAMPP, puis placez les fichiers PHP dans un sous-dossier de `C:\xampp\htdocs`, par exemple `C:\xampp\htdocs\bibliotheque`.
 
-phpMyAdmin est normalement disponible à `http://localhost/phpmyadmin/` pendant le développement local. Créez le schéma indiqué dans les leçons avant les exercices PDO. Vérifiez que l'extension `pdo_mysql` est activée dans la version PHP utilisée par Apache. Le PHP en ligne de commande peut provenir d'une autre installation ; vérifiez séparément sa version avec `php -v`.
+Ouvrez ensuite `http://localhost/bibliotheque/` dans le navigateur. N’ouvrez pas un fichier PHP directement depuis l’explorateur Windows : il doit être servi par Apache. Les identifiants locaux ne conviennent pas à la production; ne publiez jamais de secrets dans Git.
 
-Les identifiants par défaut d'une installation locale ne sont pas une configuration de production. N'exposez pas phpMyAdmin sur Internet, n'enregistrez pas de secrets dans Git et utilisez en production HTTPS, des identifiants MySQL à privilèges minimaux et des erreurs non affichées au public.
+## Organisation du projet
 
-## Ajouter un module
+```text
+public/                 Logos, icônes et ressources statiques
+src/components/         Composants d’interface
+src/content/            Cours MDX organisés par parcours
+src/data/modules.js     Catalogue des modules et disponibilité
+src/data/tracks.js      Catalogue des parcours
+src/pages/              Pages et vues de l’application
+src/styles/             Styles globaux et styles des cours
+.github/workflows/      Déploiement GitHub Pages
+```
 
-1. Ajoutez ses métadonnées dans `src/data/modules.js` avec les champs suivants :
-   - `track`: identifiant du parcours (ex: 'devweb')
-   - `slug`: identifiant unique du module
-   - `order`: numéro d'ordre dans le parcours
-   - `title`: titre du module
-   - `section`: section du parcours ('fondations'|'html'|'css'|'js'|'pro')
-   - `level`: niveau de difficulté
-   - `duration`: durée indicative
-   - `description`: description courte
-   - `livrable`: livrable attendu
-   - `prerequisites`: tableau des slugs des modules prérequis
+### Ajouter un cours
 
-2. Créez le fichier `src/content/<track>/<slug>/index.mdx` avec le contenu du cours.
+1. Ajoutez les métadonnées du module dans `src/data/modules.js` : parcours, identifiant, ordre, titre, section, niveau, durée, description, livrable et prérequis.
+2. Créez `src/content/<parcours>/<identifiant>/index.mdx`.
+3. Rédigez le cours en Markdown/MDX. Les titres de niveau 2 alimentent le sommaire.
+4. Lancez `npm run build` pour vérifier la compilation.
 
-3. Les titres de niveau 2 alimentent automatiquement le sommaire via le plugin rehype-slug.
-
-## Ajouter un parcours
-
-1. Ajoutez le parcours dans `src/data/tracks.js` avec les champs suivants :
-   - `slug`: identifiant unique du parcours
-   - `order`: numéro d'ordre global
-   - `title`: titre du parcours
-   - `description`: description du parcours
-   - `status`: 'available' ou 'soon'
-   - `level`: niveau global du parcours
-
-2. Créez les modules correspondants dans `src/data/modules.js` en les associant au `track` approprié.
-
-3. Créez le contenu MDX dans `src/content/<track>/<slug>/index.mdx` pour chaque module.
-
-## Architecture
-
-- Deux registres centraux : `src/data/tracks.js` et `src/data/modules.js`
-- Contenu MDX chargé à la demande via `import.meta.glob`
-- Routing basé sur React Router 6 avec support des parcours et modules
-- Déploiement automatique sur GitHub Pages via GitHub Actions
+Les logos de parcours et de langages se trouvent dans `public/languages/`.
 
 ## Déploiement
 
-Le workflow GitHub Actions construit et publie le site sur GitHub Pages à chaque push sur `main`. Le dépôt Pages doit être configuré pour utiliser GitHub Actions comme source de déploiement. La base `/lwy/` est activée pour GitHub Pages ; les autres déploiements, dont Vercel, utilisent la racine du domaine.
+Le workflow GitHub Actions construit et publie le site sur GitHub Pages lors d’un push sur `main` ou d’un lancement manuel du workflow. Dans les paramètres Pages du dépôt, choisissez **GitHub Actions** comme source de déploiement.
 
-## Note sur les contrastes
-
-La palette de couleurs utilisée respecte les exigences WCAG AA pour la plupart des combinaisons. Le couple `--accent` (#6366f1) avec du texte blanc n'a pas été utilisé pour garantir le contraste minimum de 4.5:1. Tous les textes sur fond `--accent` utilisent la couleur `--text` (#ededf0) qui satisfait le critère AA.
+La configuration Vite utilise automatiquement le chemin `/lwy/` pour GitHub Pages.
 
 ## Licence
 

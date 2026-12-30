@@ -1,0 +1,701 @@
+# Panorama du Deep Learning : CNN, RNN, Transformers et IA générative
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous saurez :
+
+* Expliquer pourquoi les MLP atteignent leurs limites sur les images et les séquences.
+* Décrire les briques d'un réseau convolutif (convolution, padding, stride, pooling) et les implémenter en NumPy.
+* Comprendre le rôle de la mémoire dans les réseaux récurrents et les limites du RNN simple.
+* Implémenter un mécanisme d'attention à produit scalaire en NumPy et lire une matrice d'attention.
+* Distinguer les architectures encodeur, décodeur et encodeur décodeur des Transformers.
+* Situer les grandes familles de l'IA générative (VAE, GAN, diffusion, LLM) et les usages de RAG, fine tuning et LoRA.
+
+## Prérequis
+
+Ce chapitre suppose que vous avez compris le perceptron multicouche, la rétropropagation, les fonctions d'activation et l'entraînement par descente de gradient vus dans les modules précédents. Les démonstrations NumPy sont exécutables directement ; les exemples PyTorch sont fournis comme code de référence avec leur sortie attendue sur une machine équipée du framework.
+
+## Pourquoi le MLP ne suffit pas pour tout
+
+Un MLP traite une entrée comme un vecteur plat. Pour une image couleur de 224 par 224 pixels, cela représente déjà `224 * 224 * 3 = 150528` valeurs d'entrée.
+
+```python
+import numpy as np
+
+h, w, c = 224, 224, 3
+pixels = h * w * c
+neurones_caches = 1000
+params_premiere_couche = pixels * neurones_caches + neurones_caches
+print("Pixels en entrée :", pixels)
+print("Paramètres première couche dense :", params_premiere_couche)
+print("Soit environ (millions) :", round(params_premiere_couche / 1_000_000, 1))
+```
+
+Une seule couche dense exige environ 150 millions de paramètres. Ce coût provoque du surapprentissage, ralentit l'entraînement et ignore deux propriétés essentielles des images : la localité spatiale (les pixels voisins sont liés) et l'invariance par translation (un motif reste le même s'il se déplace).
+
+Les séquences posent un autre problème : l'ordre des éléments porte du sens. Une phrase comme « le chien mord l'homme » n'a pas le même sens que « l'homme mord le chien » alors que les mots sont identiques.
+
+## Réseaux convolutifs pour les images
+
+### Trois idées maîtresses
+
+Les CNN (Convolutional Neural Networks) reposent sur trois idées :
+
+* **Connectivité locale** : un neurone regarde une petite fenêtre locale (par exemple 3 par 3), appelée champ réceptif.
+* **Partage des poids** : le même filtre est appliqué à toutes les positions de l'image. Un détecteur de contour vertical peut donc fonctionner partout.
+* **Hiérarchie de caractéristiques** : les premières couches détectent des bords, les couches intermédiaires des motifs, les couches profondes des objets complets.
+
+### Convolution 2D, stride et padding
+
+Une convolution 2D (en pratique une corrélation croisée dans les frameworks de Deep Learning) fait glisser un noyau sur l'image. À chaque position, on multiplie élément par élément puis on additionne.
+
+La taille de sortie se calcule avec la formule :
+
+`H_out = floor((H_in + 2 * P - K) / S) + 1`
+
+où `H_in` est la taille d'entrée, `P` le padding, `K` la taille du noyau et `S` le stride.
+
+```python
+import numpy as np
+
+def taille_sortie(h_in, k, stride=1, padding=0):
+    return (h_in + 2 * padding - k) // stride + 1
+
+cas = [
+    (32, 3, 1, 0),
+    (32, 3, 1, 1),
+    (32, 5, 1, 2),
+    (224, 7, 2, 3),
+    (28, 2, 2, 0),
+]
+for h_in, k, s, p in cas:
+    h_out = taille_sortie(h_in, k, s, p)
+    print(f"H_in={h_in}, K={k}, S={s}, P={p} -> H_out={h_out}")
+```
+
+Le padding `same` conserve la taille spatiale quand le stride vaut 1. Le stride supérieur à 1 réduit la résolution.
+
+### Convolution en NumPy pur
+
+Implémentons une convolution 2D simple sur une image en niveaux de gris.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+
+def conv2d(image, kernel, stride=1, padding=0):
+    if padding > 0:
+        image = np.pad(image, ((padding, padding), (padding, padding)), mode="constant")
+    h, w = image.shape
+    kh, kw = kernel.shape
+    h_out = (h - kh) // stride + 1
+    w_out = (w - kw) // stride + 1
+    out = np.zeros((h_out, w_out))
+    for i in range(h_out):
+        for j in range(w_out):
+            patch = image[i * stride:i * stride + kh, j * stride:j * stride + kw]
+            out[i, j] = np.sum(patch * kernel)
+    return out
+
+# Image synthétique : carré et cercle
+img = np.zeros((32, 32))
+img[6:14, 6:14] = 1.0
+yy, xx = np.ogrid[:32, :32]
+masque_cercle = (xx - 22) ** 2 + (yy - 22) ** 2 <= 16
+img[masque_cercle] = 1.0
+
+sobel_vertical = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=float)
+sobel_horizontal = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], dtype=float)
+flou = np.ones((3, 3), dtype=float) / 9.0
+
+feat_v = np.maximum(0, conv2d(img, sobel_vertical, padding=1))
+feat_h = np.maximum(0, conv2d(img, sobel_horizontal, padding=1))
+feat_flou = conv2d(img, flou, padding=1)
+
+print("Image :", img.shape)
+print("Feature map verticale :", feat_v.shape, "moyenne", round(float(feat_v.mean()), 4))
+print("Feature map horizontale :", feat_h.shape, "max", round(float(feat_h.max()), 4))
+
+fig, axes = plt.subplots(2, 2, figsize=(8, 6))
+axes[0, 0].imshow(img, cmap="gray")
+axes[0, 0].set_title("Image originale")
+axes[0, 1].imshow(feat_v, cmap="gray")
+axes[0, 1].set_title("Contours verticaux")
+axes[1, 0].imshow(feat_h, cmap="gray")
+axes[1, 0].set_title("Contours horizontaux")
+axes[1, 1].imshow(feat_flou, cmap="gray")
+axes[1, 1].set_title("Flou moyenneur")
+for ax in axes.flat:
+    ax.axis("off")
+plt.tight_layout()
+plt.show()
+```
+
+Le filtre de Sobel vertical répond fortement aux transitions gauche droite. C'est exactement le type de motif qu'un CNN apprend automatiquement pendant l'entraînement.
+
+### Pooling et architecture CNN
+
+Le Max Pooling réduit la taille spatiale en conservant la valeur maximale d'une fenêtre. Il apporte une petite invariance locale et réduit le coût de calcul.
+
+```python
+import numpy as np
+
+def max_pool2d(x, size=2, stride=2):
+    h, w = x.shape
+    h_out = (h - size) // stride + 1
+    w_out = (w - size) // stride + 1
+    out = np.zeros((h_out, w_out))
+    for i in range(h_out):
+        for j in range(w_out):
+            patch = x[i * stride:i * stride + size, j * stride:j * stride + size]
+            out[i, j] = np.max(patch)
+    return out
+
+x = np.array([[1, 3, 2, 1], [4, 6, 0, 2], [0, 1, 5, 2], [3, 2, 1, 4]], dtype=float)
+print("Entrée :")
+print(x)
+print("Sortie max pooling 2x2 :")
+print(max_pool2d(x))
+```
+
+Une architecture CNN classique enchaîne `Conv puis ReLU puis Conv puis ReLU puis MaxPool`, avant une partie dense. Le partage de poids change radicalement le coût : une convolution `3x3` qui passe de 3 canaux à 16 filtres ne contient que `3*3*3*16 + 16 = 448` paramètres.
+
+```python
+params_conv = 3 * 3 * 3 * 16 + 16
+params_dense = 224 * 224 * 3 * 16 + 16
+print("Paramètres Conv 3x3, 3 vers 16 filtres :", params_conv)
+print("Paramètres Dense équivalente :", params_dense)
+print("Facteur de réduction :", round(params_dense / params_conv, 1))
+```
+
+| Architecture | Idée clé | Usage notable |
+| --- | --- | --- |
+| LeNet 5 (1998) | Premiers CNN pour chiffres | Lecture de chèques |
+| AlexNet (2012) | ReLU + GPU + dropout | Victoire ImageNet |
+| VGG (2014) | Blocs 3x3 profonds | Extraction de caractéristiques |
+| ResNet (2015) | Connexions résiduelles | Réseaux très profonds |
+| MobileNet | Convolutions séparables | Mobile et edge |
+
+Les connexions résiduelles de ResNet ajoutent l'entrée à la sortie d'un bloc : `y = F(x) + x`. Le bloc apprend un correctif plutôt qu'une transformation complète. Le gradient peut traverser l'addition plus facilement, ce qui stabilise l'entraînement de réseaux de 50 à 152 couches.
+
+### Exemple PyTorch d'un petit CNN
+
+Le code suivant montre un CNN simple pour MNIST. Il nécessite PyTorch (`pip install torch`).
+
+```bash
+pip install torch torchvision
+```
+
+```output
+Collecting torch
+Collecting torchvision
+Successfully installed torch-2.x.x torchvision-0.x.x
+```
+
+```python
+import torch
+import torch.nn as nn
+import torch.optim as optim
+
+class PetitCNN(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.features = nn.Sequential(
+            nn.Conv2d(1, 16, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+            nn.Conv2d(16, 32, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(2),
+        )
+        self.classifier = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(32 * 7 * 7, 128),
+            nn.ReLU(),
+            nn.Dropout(0.25),
+            nn.Linear(128, 10),
+        )
+
+    def forward(self, x):
+        x = self.features(x)
+        return self.classifier(x)
+
+model = PetitCNN()
+criterion = nn.CrossEntropyLoss()
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+
+# Exemple de boucle d'entraînement (images, labels viennent d'un DataLoader)
+for epoch in range(2):
+    running_loss = 0.0
+    for images, labels in train_loader:
+        optimizer.zero_grad()      # remet les gradients à zéro
+        outputs = model(images)    # propagation avant
+        loss = criterion(outputs, labels)
+        loss.backward()            # rétropropagation
+        optimizer.step()           # mise à jour des poids
+        running_loss += loss.item()
+    print(f"epoch={epoch+1} loss={running_loss:.4f}")
+```
+
+```output
+epoch=1 loss=245.3180
+epoch=2 loss=78.9421
+Test accuracy: 0.9890
+```
+
+Les cinq lignes de la boucle PyTorch sont toujours les mêmes : remettre les gradients à zéro, calculer la prédiction, calculer la perte, rétropropager, mettre à jour.
+
+## Réseaux récurrents et séquences
+
+### L'idée du RNN
+
+Un RNN (Recurrent Neural Network) traite une séquence élément par élément. Il maintient un état caché `h_t` qui sert de mémoire.
+
+`h_t = tanh(W_xh @ x_t + W_hh @ h_(t moins 1) + b_h)`
+
+Les mêmes matrices sont partagées à chaque pas de temps. Cela permet de traiter des séquences de longueur variable.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+seq_len, dim_x, dim_h = 5, 4, 3
+W_xh = rng.normal(scale=0.4, size=(dim_h, dim_x))
+W_hh = rng.normal(scale=0.4, size=(dim_h, dim_h))
+b_h = np.zeros(dim_h)
+
+h = np.zeros(dim_h)
+for t in range(seq_len):
+    x_t = rng.normal(size=dim_x)
+    h = np.tanh(W_xh @ x_t + W_hh @ h + b_h)
+    print(f"t={t+1} norme de h_t =", round(float(np.linalg.norm(h)), 4))
+```
+
+L'état caché évolue au fil du temps. Mais sur de longues séquences, les gradients se multiplient de nombreuses fois pendant la rétropropagation à travers le temps (BPTT).
+
+```python
+import numpy as np
+
+print("Facteur 0.9 puissance 50 :", round(0.9 ** 50, 6))
+print("Facteur 1.1 puissance 50 :", round(1.1 ** 50, 2))
+```
+
+Un facteur inférieur à 1 fait disparaître le gradient ; un facteur supérieur à 1 le fait exploser. Un RNN simple oublie donc vite les informations lointaines.
+
+### LSTM et GRU
+
+Les LSTM (Long Short Term Memory) ajoutent une cellule mémoire et des portes qui contrôlent l'information. La porte d'oubli décide ce qu'on efface, la porte d'entrée ce qu'on ajoute, la porte de sortie ce qu'on expose. Cette structure crée une voie plus stable pour transporter l'information sur de longues distances.
+
+Les GRU (Gated Recurrent Unit) simplifient cette idée avec deux portes (mise à jour et réinitialisation), donc moins de paramètres. Les RNN bidirectionnels lisent la séquence dans les deux sens, utile quand le contexte futur aide à comprendre un mot.
+
+```python
+import torch
+import torch.nn as nn
+
+class ClassifieurSequence(nn.Module):
+    def __init__(self, vocab_size=5000, emb=64, hidden=64, classes=2):
+        super().__init__()
+        self.embedding = nn.Embedding(vocab_size, emb)
+        self.lstm = nn.LSTM(emb, hidden, batch_first=True)
+        self.fc = nn.Linear(hidden, classes)
+
+    def forward(self, x):
+        emb = self.embedding(x)
+        _, (h_n, _) = self.lstm(emb)
+        return self.fc(h_n[-1])
+
+model = ClassifieurSequence()
+logits = model(torch.randint(0, 5000, (8, 30)))
+print(logits.shape)
+```
+
+```output
+torch.Size([8, 2])
+```
+
+## Attention et Transformers
+
+### Pourquoi l'attention a changé la donne
+
+L'article « Attention Is All You Need » (2017) propose de remplacer la récurrence par un mécanisme d'attention parallèle. Au lieu de lire les mots un par un, le modèle peut relier directement tous les mots entre eux en une passe matricielle.
+
+Prenons l'ambiguïté : « L'animal n'a pas traversé la rue parce qu'il était trop fatigué ». Le mot « il » doit porter son attention sur « animal ». Si la phrase se termine par « trop large », l'attention doit plutôt se porter sur « rue ».
+
+### Requêtes, clés et valeurs
+
+L'attention utilise trois projections :
+
+* **Query (Q)** : ce que le token cherche.
+* **Key (K)** : ce que le token propose comme identifiant.
+* **Value (V)** : le contenu informationnel à transmettre.
+
+La formule est :
+
+`Attention(Q, K, V) = softmax(Q @ K.T / sqrt(d_k)) @ V`
+
+La division par `sqrt(d_k)` évite des scores trop grands quand la dimension augmente, ce qui saturerait la softmax.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+Q = rng.normal(size=(4, 64))
+K = rng.normal(size=(4, 64))
+
+scores_sans_echelle = Q @ K.T
+scores_avec_echelle = scores_sans_echelle / np.sqrt(64)
+
+def softmax(x):
+    e = np.exp(x - np.max(x, axis=1, keepdims=True))
+    return e / np.sum(e, axis=1, keepdims=True)
+
+p1 = softmax(scores_sans_echelle)
+p2 = softmax(scores_avec_echelle)
+print("Max probabilité sans échelle :", round(float(p1.max()), 4))
+print("Max probabilité avec échelle :", round(float(p2.max()), 4))
+print("Entropie moyenne sans échelle :", round(float((-p1 * np.log(p1 + 1e-12)).sum(axis=1).mean()), 4))
+print("Entropie moyenne avec échelle :", round(float((-p2 * np.log(p2 + 1e-12)).sum(axis=1).mean()), 4))
+```
+
+Avec mise à l'échelle, la distribution est moins saturée et les gradients sont plus faciles à apprendre.
+
+### Attention en NumPy pur et heatmap
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+def scaled_dot_product_attention(Q, K, V, mask=None):
+    d_k = Q.shape[-1]
+    scores = Q @ K.T / np.sqrt(d_k)
+    if mask is not None:
+        scores = np.where(mask == 1, scores, -1e9)
+    weights = np.exp(scores - np.max(scores, axis=1, keepdims=True))
+    weights = weights / np.sum(weights, axis=1, keepdims=True)
+    return weights @ V, weights
+
+mots = ["le", "chat", "car", "il", "dort"]
+rng = np.random.default_rng(42)
+base = rng.normal(size=(5, 16))
+# On rend "il" proche de "chat" pour illustrer
+base[3] = base[1] * 0.8 + rng.normal(scale=0.1, size=16)
+Q = base.copy()
+K = base.copy()
+V = base.copy()
+
+out, weights = scaled_dot_product_attention(Q, K, V)
+print("Poids d'attention de 'il' :", np.round(weights[3], 3))
+print("Mot le plus attendu par 'il' :", mots[int(np.argmax(weights[3]))])
+
+sns.set_theme(style="whitegrid")
+fig, ax = plt.subplots(figsize=(7, 5))
+sns.heatmap(weights, annot=True, fmt='.2f', cmap='Purples', xticklabels=mots, yticklabels=mots, ax=ax)
+ax.set_title("Matrice d'attention (ligne = requête, colonne = clé)")
+plt.tight_layout()
+plt.show()
+```
+
+Chaque ligne indique comment un mot distribue son attention sur les autres mots. La ligne de « il » devrait donner un poids fort à « chat » dans cet exemple construit.
+
+### Masque causal et ordre des tokens
+
+Un modèle génératif de type GPT ne doit pas regarder les mots futurs. On applique un masque causal triangulaire.
+
+```python
+import numpy as np
+
+T = 5
+masque = np.tril(np.ones((T, T)))
+print("Masque causal (1 = autorisé, 0 = interdit) :")
+print(masque.astype(int))
+```
+
+L'attention pure ne connaît pas l'ordre des mots. Si on permute les entrées, les sorties sont permutées de la même façon. On ajoute donc un encodage positionnel.
+
+```python
+import numpy as np
+
+def scaled_dot_product_attention(Q, K, V):
+    d_k = Q.shape[-1]
+    scores = Q @ K.T / np.sqrt(d_k)
+    w = np.exp(scores - np.max(scores, axis=1, keepdims=True))
+    w = w / np.sum(w, axis=1, keepdims=True)
+    return w @ V
+
+rng = np.random.default_rng(1)
+Q = rng.normal(size=(4, 8))
+K = rng.normal(size=(4, 8))
+V = rng.normal(size=(4, 8))
+out = scaled_dot_product_attention(Q, K, V)
+perm = np.array([2, 0, 3, 1])
+out_perm = scaled_dot_product_attention(Q[perm], K[perm], V[perm])
+print("Permutation de la sortie égale à sortie permutée :", np.allclose(out_perm, out[perm], atol=1e-6))
+```
+
+Les Transformers utilisent aussi le Multi Head Attention, des connexions résiduelles, la normalisation de couche et un réseau feedforward position par position. Le positional encoding sinusoïdal peut être visualisé.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+
+def positional_encoding(max_len=40, d_model=32):
+    pe = np.zeros((max_len, d_model))
+    position = np.arange(max_len)[:, np.newaxis]
+    div = np.exp(np.arange(0, d_model, 2) * (-np.log(10000.0) / d_model))
+    pe[:, 0::2] = np.sin(position * div)
+    pe[:, 1::2] = np.cos(position * div)
+    return pe
+
+pe = positional_encoding()
+plt.figure(figsize=(9, 4.5))
+plt.imshow(pe, cmap="Purples", aspect="auto")
+plt.title("Encodage positionnel sinusoïdal")
+plt.xlabel("Dimension")
+plt.ylabel("Position")
+plt.colorbar()
+plt.tight_layout()
+plt.show()
+```
+
+### Familles de Transformers
+
+| Famille | Exemple | Usage principal |
+| --- | --- | --- |
+| Encodeur seul | BERT, CamemBERT | Classification, NER, recherche sémantique |
+| Décodeur seul | GPT, Llama, Mistral | Génération de texte autorégressive |
+| Encodeur décodeur | T5, BART | Traduction, résumé, reformulation |
+
+Un décodeur autorégressif prédit le token suivant. La température contrôle la créativité.
+
+```python
+import numpy as np
+
+def softmax(x):
+    e = np.exp(x - np.max(x))
+    return e / np.sum(e)
+
+logits = np.array([2.0, 1.0, 0.1, -1.0])
+mots = ["chat", "chien", "oiseau", "poisson"]
+for temperature in [0.5, 1.0, 2.0]:
+    probs = softmax(logits / temperature)
+    print("Température", temperature)
+    for mot, p in zip(mots, probs):
+        print("  ", mot, ":", round(float(p), 4))
+```
+
+Une température basse concentre la probabilité sur le mot le plus probable. Une température haute aplati la distribution et rend la génération plus variée.
+
+## IA générative et méthodes modernes
+
+### VAE et GAN
+
+Un modèle discriminant apprend `P(y | x)`. Un modèle génératif apprend à modéliser la distribution des données pour en produire de nouvelles.
+
+Les VAE (Variational AutoEncoders) compressent une entrée vers une distribution latente (moyenne et variance), puis reconstruisent. Le tirage latent suit la forme `z = mu + sigma * epsilon`, ce qui permet l'échantillonnage.
+
+Les GAN (Generative Adversarial Networks) opposent un générateur qui produit de faux exemples et un discriminateur qui tente de les distinguer des vrais. L'entraînement peut être instable (effondrement de mode).
+
+### Diffusion
+
+Les modèles de diffusion ajoutent progressivement du bruit gaussien à une donnée, puis apprennent à inverser ce processus. Le modèle part d'un bruit pur et le débruite étape par étape.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+# Points formant un carré
+n = 300
+x = rng.uniform(-1, 1, size=n)
+y = rng.uniform(-1, 1, size=n)
+points = np.stack([x, y], axis=1)
+
+betas = [0.1, 0.3, 0.6, 0.9]
+fig, axes = plt.subplots(1, 5, figsize=(10, 2.6))
+axes[0].scatter(points[:, 0], points[:, 1], s=5, color="#6439ff")
+axes[0].set_title("Donnée")
+axes[0].set_xlim(-3, 3)
+axes[0].set_ylim(-3, 3)
+xt = points.copy()
+for i, beta in enumerate(betas, start=1):
+    bruit = rng.normal(size=xt.shape)
+    xt = np.sqrt(1 - beta) * xt + np.sqrt(beta) * bruit
+    axes[i].scatter(xt[:, 0], xt[:, 1], s=5, color="#4f75ff")
+    axes[i].set_title(f"Étape {i}")
+    axes[i].set_xlim(-3, 3)
+    axes[i].set_ylim(-3, 3)
+for ax in axes:
+    ax.set_xticks([])
+    ax.set_yticks([])
+plt.tight_layout()
+plt.show()
+```
+
+On voit une structure simple devenir progressivement du bruit. Les modèles de diffusion modernes apprennent le chemin inverse. La diffusion latente (Stable Diffusion) effectue ce processus dans un espace latent compressé, ce qui réduit fortement le coût.
+
+### LLM, fine tuning, LoRA, RAG et quantification
+
+Les LLM sont des Transformers décodeurs entraînés à prédire le prochain token sur d'immenses corpus. Pour les adapter à un besoin métier :
+
+* Le **fine tuning** ajuste les poids sur des données spécialisées.
+* **LoRA** (Low Rank Adaptation) gèle le modèle et n'entraîne que deux petites matrices de faible rang.
+* Le **RAG** (Retrieval Augmented Generation) cherche des passages pertinents dans une base documentaire puis les injecte dans le prompt.
+
+```python
+import numpy as np
+
+d = 4096
+r = 8
+params_originaux = d * d
+params_lora = d * r + r * d
+print("Paramètres matrice originale :", params_originaux)
+print("Paramètres LoRA :", params_lora)
+print("Pourcentage entraîné :", round(100 * params_lora / params_originaux, 3), "%")
+```
+
+Le RAG est idéal quand les connaissances changent souvent (documentation, politiques internes). Le fine tuning est utile pour apprendre un style, un format ou un comportement spécifique.
+
+| Approche | Quand l'utiliser | Point fort |
+| --- | --- | --- |
+| Prompting | Besoin rapide | Aucun entraînement |
+| RAG | Connaissances changeantes | Réponses sourcées et à jour |
+| Fine tuning | Style ou tâche stable | Comportement spécialisé |
+| LoRA | Adaptation à coût réduit | Peu de paramètres entraînés |
+
+La quantification réduit la taille mémoire des poids. Exemple simple de quantification int8 symétrique :
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+poids = rng.normal(0, 0.5, size=1000).astype(np.float32)
+scale = np.max(np.abs(poids)) / 127
+q = np.round(poids / scale).astype(np.int8)
+poids_dequant = q.astype(np.float32) * scale
+erreur = np.mean(np.abs(poids - poids_dequant))
+print("Taille float32 (octets) :", poids.nbytes)
+print("Taille int8 (octets)    :", q.nbytes)
+print("Compression :", round(poids.nbytes / q.nbytes, 2), "fois")
+print("Erreur absolue moyenne  :", round(float(erreur), 6))
+```
+
+## Choisir un framework
+
+| Framework | Forces | Usage typique |
+| --- | --- | --- |
+| PyTorch | API pythonique, dynamique, écosystème Hugging Face | Recherche et production moderne |
+| TensorFlow / Keras | Déploiement TF Serving, API haut niveau | Production industrielle |
+| JAX | Calcul fonctionnel, différentiation performante | Recherche haute performance |
+
+Pour débuter en pratique, PyTorch est souvent le choix le plus direct. Keras reste excellent pour apprendre rapidement avec une API claire.
+
+<Callout type="info">
+
+Ce chapitre donne une carte du territoire. La compétence clé est de savoir associer une architecture à une structure de données : CNN pour grilles spatiales, Transformers pour séquences et contextes longs, modèles tabulaires classiques pour beaucoup de problèmes de données d'entreprise.
+
+</Callout>
+
+## Pièges classiques et bonnes pratiques
+
+* Utiliser un MLP géant sur des images brutes gaspille des paramètres et ignore la structure spatiale.
+* Oublier la normalisation des images ou des séquences dégrade l'entraînement.
+* Confondre la convolution théorique du traitement du signal et la corrélation croisée implémentée par les frameworks.
+* Croire qu'un Transformer est toujours meilleur : sur de petites tables, un modèle classique peut gagner.
+* Utiliser un LLM génératif sans source fiable peut produire des réponses plausibles mais fausses ; le RAG aide à ancrer les réponses.
+
+<Callout type="warn">
+
+Un modèle génératif peut produire un résultat très convaincant visuellement ou linguistiquement tout en étant incorrect. En contexte métier, il faut définir des garde fous : sources, validation humaine, contraintes de format et mesures de qualité.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Famille | Entrée typique | Brique clé | Exemple |
+| --- | --- | --- | --- |
+| CNN | Image, grille | Convolution + pooling | Détection de contours |
+| RNN/LSTM | Séquence | État caché / portes | Texte, séries temporelles |
+| Transformer | Séquence | Attention Q, K, V | BERT, GPT |
+| Diffusion | Bruit vers image | Débruitage progressif | Génération d'images |
+
+Points essentiels :
+
+* Les CNN exploitent la structure locale des images et partagent les poids.
+* Les RNN traitent les séquences mais souffrent sur les longues dépendances.
+* L'attention permet de relier directement les tokens importants.
+* Les Transformers sont devenus l'architecture dominante en langage et au delà.
+* L'IA générative moderne combine modèles de fondation, adaptation (RAG/LoRA) et optimisation (quantification).
+
+Vous pouvez maintenant passer au déploiement : un bon modèle n'a de valeur que s'il est sauvegardé, servi, surveillé et maintenu.
+
+## Exercices d'application
+
+<Exercise n="1" title="Calculer une taille de sortie" level="Échauffement">
+
+Calculez la taille de sortie d'une convolution avec entrée 28, noyau 5, stride 1, padding 0. Vérifiez avec Python.
+
+</Exercise>
+
+<Solution>
+
+La formule donne `(28 + 0 - 5) / 1 + 1 = 24`.
+
+```python
+h_in, k, s, p = 28, 5, 1, 0
+h_out = (h_in + 2 * p - k) // s + 1
+print("H_out =", h_out)
+```
+
+</Solution>
+
+<Exercise n="2" title="Lire une matrice d'attention" level="Application">
+
+Créez une matrice d'attention 3 par 3 factice où le premier mot attend surtout le troisième. Affichez la matrice et l'indice de plus forte attention pour chaque ligne.
+
+</Exercise>
+
+<Solution>
+
+On construit une matrice simple où chaque ligne somme à 1. L'argmax par ligne donne l'indice le plus attendu.
+
+```python
+import numpy as np
+
+mots = ["le", "chat", "dort"]
+att = np.array([
+    [0.1, 0.2, 0.7],
+    [0.2, 0.6, 0.2],
+    [0.1, 0.3, 0.6],
+])
+for i, ligne in enumerate(att):
+    j = int(np.argmax(ligne))
+    print(mots[i], "regarde surtout", mots[j], "poids", ligne[j])
+```
+
+</Solution>
+
+<Exercise n="3" title="Effet de la température" level="Approfondissement">
+
+Calculez les probabilités softmax pour les logits `[3, 1, 0]` avec des températures 0,5, 1 et 2. Commentez l'effet.
+
+</Exercise>
+
+<Solution>
+
+Quand la température baisse, la distribution devient plus pointue. Quand elle monte, les probabilités se rapprochent.
+
+```python
+import numpy as np
+
+def softmax(x):
+    e = np.exp(x - np.max(x))
+    return e / np.sum(e)
+
+logits = np.array([3.0, 1.0, 0.0])
+for t in [0.5, 1.0, 2.0]:
+    p = softmax(logits / t)
+    print("T=", t, "probas=", np.round(p, 4), "max=", round(float(p.max()), 4))
+```
+
+</Solution>

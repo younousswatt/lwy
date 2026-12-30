@@ -1,0 +1,423 @@
+# Pandas : valeurs manquantes, doublons et données aberrantes
+
+## Objectifs pédagogiques
+
+- Identifier les différentes représentations des valeurs manquantes et les chaînes que Pandas ne reconnaît pas par défaut.
+- Quantifier les absences par colonne, produire une carte de chaleur et distinguer les mécanismes MCAR, MAR et MNAR.
+- Choisir entre suppression et imputation selon le contexte métier, y compris par la médiane de groupe.
+- Détecter les doublons exacts et approximatifs, puis normaliser les types et les formats texte.
+- Repérer les valeurs aberrantes par l'écart interquartile ou le score Z et appliquer un plafonnement raisonnable.
+- Assembler un pipeline de nettoyage reproductible accompagné d'un rapport chiffré avant et après traitement.
+
+## Prérequis
+
+Vous maîtrisez la sélection, les masques booléens et les transformations de colonnes du module « Pandas : sélection, filtrage et transformation de colonnes », ainsi que les agrégations, le `groupby` et les jointures du module « Pandas : agrégations, tableaux croisés et jointures ». Les bases de « Pandas : Series, DataFrame et importation de fichiers » et des tableaux NumPy sont également mobilisées, en particulier les paramètres `dtype` et `na_values` de `read_csv`.
+
+## Pourquoi les données réelles sont sales et comment les représenter
+
+Un jeu de données de démonstration est propre par construction. Un jeu de données issu de la réalité ne l'est jamais : un capteur tombe en panne, un formulaire laisse un champ facultatif vide, un opérateur saisit un montant avec un symbole euro, deux services exportent le même client avec des casses différentes, et un encodage ancien altère les accents. Selon des études de terrain, la préparation des données représente fréquemment la moitié du temps d'un projet analytique. Un modèle entraîné sur des données mal nettoyées ne produit pas une erreur visible : il produit une conclusion plausible mais fausse.
+
+Pandas dispose de quatre marqueurs de valeur absente, adaptés aux types de colonnes :
+
+| Marqueur | Type de colonne concerné | Origine typique |
+| --- | --- | --- |
+| `np.nan` | Flottant | Valeur numérique absente, opération alignée |
+| `None` | Objet | Valeur Python absente dans une colonne texte |
+| `pd.NA` | Types nullables `Int64`, `string`, `boolean` | Conversion avec `convert_dtypes` |
+| `NaT` | `datetime64` | Date invalide coercée avec `errors='coerce'` |
+
+Le piège le plus fréquent à l'importation est de confondre une chaîne de caractères et une valeur manquante. Par défaut, Pandas reconnaît quelques chaînes vides ou usuelles (`''`, `'NA'`, `'N/A'`, `'null'`, `'NaN'`), mais pas `'inconnu'`, `'non renseigné'` ni `'–'`. Une colonne contenant `'inconnu'` reste donc de type texte et toute moyenne échoue. Le paramètre `na_values` de `read_csv` étend explicitement la liste des chaînes à interpréter comme absentes.
+
+```python title="representation_manquants.py"
+import io
+import numpy as np
+import pandas as pd
+
+texte = (
+    "ville;age;montant;date\n"
+    "Dakar;32;1200,50;2026-01-05\n"
+    "Thiès;inconnu;N/A;2026-01-06\n"
+    "Paris;;980,00;\n"
+)
+brut = pd.read_csv(io.StringIO(texte), sep=";", decimal=",")
+propre = pd.read_csv(
+    io.StringIO(texte), sep=";", decimal=",",
+    na_values=["inconnu", "N/A", ""],
+)
+print("Types avant na_values :", brut.dtypes.astype(str).to_dict())
+print("Types après na_values :", propre.dtypes.astype(str).to_dict())
+print("Absences détectées :", propre.isna().sum().to_dict())
+print("Marqueurs Pandas :", type(np.nan).__name__, pd.NA, pd.NaT)
+```
+
+## Détecter et quantifier les valeurs manquantes
+
+La détection repose sur `.isna()` (alias `.isnull()`) et `.notna()`, qui renvoient des masques booléens de même forme que la table. `df.isna().sum()` donne le nombre d'absences par colonne, et `df.isna().mean().mul(100).round(1)` en donne le pourcentage. Le taux global de cellules manquantes s'obtient avec `df.isna().mean().mean() * 100`. Pour visualiser la répartition et repérer des motifs, comme une absence systématique sur une période, une carte de chaleur est plus parlante qu'un tableau de comptage.
+
+```python title="carte_absences.py"
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+sns.set_theme(style="whitegrid")
+rng = np.random.default_rng(42)
+df = pd.DataFrame(rng.normal(100, 15, size=(60, 4)),
+                  columns=["Dakar", "Thiès", "Paris", "Abidjan"])
+df.iloc[rng.choice(60, 12, replace=False), 0] = np.nan
+df.iloc[10:22, 2] = np.nan
+df.iloc[40:45, 3] = np.nan
+
+taux = df.isna().mean().mul(100).round(1)
+print("Taux d'absences en pourcentage :", taux.to_dict())
+
+cmap = sns.color_palette(["#7cf5ff", "#6439ff"], as_cmap=True)
+plt.figure(figsize=(8, 4.5))
+sns.heatmap(df.isna(), cmap=cmap, cbar=False, linewidths=0.3)
+plt.title("Carte des valeurs manquantes par ville")
+plt.xlabel("Ville")
+plt.ylabel("Numéro d'observation")
+plt.tight_layout()
+plt.show()
+```
+
+Derrière les chiffres se cachent trois mécanismes statistiques que l'on qualifie avant de choisir une stratégie.
+
+- **MCAR**, manquant complètement au hasard : la probabilité d'absence ne dépend d'aucune variable, observée ou non. Supprimer les lignes reste sans biais, au prix d'une perte d'information.
+- **MAR**, manquant au hasard : la probabilité d'absence dépend uniquement de variables observées. Par exemple, les revenus sont plus souvent non renseignés chez les clients d'une certaine tranche d'âge. Une imputation conditionnée à ces variables, comme la médiane par groupe, est pertinente.
+- **MNAR**, manquant non au hasard : la probabilité d'absence dépend de la valeur elle même, souvent non observée. Un capteur qui sature aux fortes pluies ne relève plus rien précisément quand il pleut le plus. Aucune imputation simple ne restaure le biais ; il faut modéliser le mécanisme ou documenter la limite des conclusions.
+
+<Callout type="info">
+
+Avant de corriger quoi que ce soit, mesurez le taux d'absence par colonne et croisez le masque d'absence avec les autres variables. Une absence concentrée sur un mois ou une catégorie de clients est un signal métier, pas un simple bruit à effacer.
+
+</Callout>
+
+## Supprimer ou imputer les valeurs manquantes
+
+`dropna` retire les lignes ou les colonnes contenant des absences. `how='any'` supprime dès qu'une seule cellule est manquante, `how='all'` ne supprime que les lignes entièrement vides. Le paramètre `subset` restreint le contrôle à certaines colonnes, et `thresh` exige un nombre minimal de valeurs non nulles pour conserver une ligne. Sur une colonne absente dans 60 % des cas, supprimer toutes les lignes correspondantes détruirait l'essentiel du jeu de données ; conserver la colonne avec un indicateur d'absence et une imputation ciblée est généralement préférable.
+
+| Stratégie | Méthode | Quand l'utiliser |
+| --- | --- | --- |
+| Suppression de lignes | `df.dropna(subset=['ca'])` | Absence rare et clé pour l'analyse |
+| Suppression de colonne | `df.drop(columns=['ancien_code'])` | Taux d'absence très élevé, colonne redondante |
+| Seuil de complétude | `df.dropna(thresh=4)` | Garder les lignes suffisamment renseignées |
+| Constante métier | `df.fillna({'ville': 'Inconnu'})` | Variable catégorielle, absence porteuse de sens |
+| Médiane par colonne | `df['age'].fillna(df['age'].median())` | Distribution asymétrique, absence de type MCAR ou MAR |
+| Propagation temporelle | `s.ffill()` ou `s.bfill()` | Série ordonnée dans le temps, mesures continues |
+| Médiane par groupe | `df.groupby('ville')['age'].transform('median')` | Absence dépendant d'un groupe observé |
+
+L'imputation par la moyenne est simple mais sensible aux valeurs extrêmes : sur des revenus ou des montants très asymétriques, la médiane représente mieux un individu typique. `ffill` propage la dernière valeur connue vers l'avant et `bfill` la première valeur connue vers l'arrière ; ils conviennent à un capteur ou à un cours quotidien, mais seraient absurdes sur des clients indépendants.
+
+Le motif le plus élégant pour un mécanisme MAR combine `groupby` et `transform`, étudiés au chapitre précédent : la médiane régionale est calculée puis diffusée sur chaque ligne de la région. Pour des relations plus complexes entre variables, la bibliothèque scikit learn propose `KNNImputer`, qui impute à partir des voisins les plus proches, et `IterativeImputer`, qui estime chaque colonne manquante par régression sur les autres. Ces estimateurs s'utilisent dans un pipeline de machine learning afin que l'imputation soit apprise sur les données d'entraînement seulement et appliquée sans fuite de données aux données de test.
+
+```python title="imputation.py"
+import pandas as pd
+
+clients = pd.DataFrame({
+    "ville": ["Dakar", "Dakar", "Thiès", "Thiès", "Paris", "Paris"],
+    "age": [28.0, None, 34.0, 36.0, 45.0, None],
+    "segment": ["Pro", "Particulier", None, "Pro", "Pro", "Particulier"],
+})
+clients["segment"] = clients["segment"].fillna("Inconnu")
+medianes = clients.groupby("ville")["age"].transform("median")
+clients["age"] = clients["age"].fillna(medianes)
+print(clients.round(1).to_string(index=False))
+print("Médiane de Dakar :", clients.loc[clients["ville"] == "Dakar", "age"].median())
+```
+
+## Doublons, types et formats texte
+
+Un doublon exact correspond à deux lignes identiques sur toutes les colonnes, ou sur les colonnes désignant l'entité métier. `duplicated(subset=['id'], keep='first')` marque les lignes supplémentaires, et `drop_duplicates(subset=['id'], keep='last')` conserve la dernière occurrence, souvent la plus récente après un tri par date. Le paramètre `keep=False` marque au contraire toutes les lignes impliquées dans un doublon, ce qui est utile pour auditer un conflit avant de choisir quelle version retenir.
+
+Les doublons dits approximatifs proviennent de variations de casse, d'espaces ou d'accents : `"Dakar "`, `"dakar"` et `"DAKAR"` désignent la même ville mais sont trois clés distinctes pour Pandas. La règle est de normaliser d'abord les colonnes de texte avec `.str.strip()` puis `.str.lower()` (ou `.str.casefold()` pour une comparaison insensible aux accents complexes) avant d'appeler `drop_duplicates`.
+
+```python title="doublons.py"
+import pandas as pd
+
+clients = pd.DataFrame({
+    "id": [1, 1, 2, 3, 4],
+    "ville": ["Dakar", "Dakar", " Dakar ", "dakar", "Thiès"],
+    "ca": [1200, 1200, 1500, 900, 800],
+})
+print("Doublons exacts :", int(clients.duplicated().sum()))
+clients["ville"] = clients["ville"].str.strip().str.lower()
+dedup = clients.drop_duplicates(subset=["id", "ville"], keep="first")
+print("Après normalisation et déduplication :", dedup.shape)
+print(dedup.to_string(index=False))
+```
+
+Les types incohérents constituent la deuxième source d'erreurs silencieuses. Une colonne numérique contenant `'douze'` est lue en texte : toute somme devient une concaténation de chaînes. `pd.to_numeric(series, errors='coerce')` convertit les valeurs valides et transforme le reste en `NaN`, ce qui permet de compter et de traiter explicitement les saisies invalides. De même, `pd.to_datetime(series, errors='coerce')` produit `NaT` pour les dates impossibles. La méthode moderne `convert_dtypes()` convertit automatiquement les colonnes vers les types nullables Pandas (`Int64`, `string`, `boolean`), capables de représenter une absence sans forcer un flottant ni un objet Python.
+
+```python title="conversion_types.py"
+import pandas as pd
+
+saisies = pd.DataFrame({
+    "age": ["32", "douze", "30", None],
+    "montant": ["1200,50", "980,00", "abc", "1500,00"],
+    "actif": ["oui", "non", "oui", None],
+})
+ages = pd.to_numeric(saisies["age"], errors="coerce").astype("Int64")
+montants = pd.to_numeric(
+    saisies["montant"].str.replace(",", ".", regex=False), errors="coerce"
+)
+saisies["age"] = ages
+saisies["montant"] = montants
+saisies["actif"] = saisies["actif"].map({"oui": True, "non": False})
+saisies = saisies.convert_dtypes()
+print(saisies.to_string(index=False))
+print(saisies.dtypes.astype(str).to_dict())
+```
+
+Le nettoyage de chaînes s'appuie sur l'accesseur `.str` : `.strip()` retire les espaces de bord, `.lower()` uniformise la casse, `.replace(motif, remplacement, regex=True)` corrige un motif, et `.extract(r'pattern')` extrait une sous chaîne à l'aide d'un groupe de capture. Par exemple, extraire un code postal à cinq chiffres d'une adresse libre s'écrit avec une expression régulière simple, puis une conversion en `string` pour préserver les zéros initiaux.
+
+```python title="extraction_texte.py"
+import pandas as pd
+
+adresses = pd.DataFrame({
+    "adresse": ["12 rue Carnot 01000 Bourg", "5 avenue Foch 75001 Paris",
+                "8 rue de la Paix 32000 Thiès"],
+})
+adresses["code_postal"] = adresses["adresse"].str.extract(r"(\b\d{5}\b)").astype("string")
+adresses["ville_extraite"] = adresses["adresse"].str.extract(r"\d{5}\s+(\w+)")
+print(adresses.to_string(index=False))
+```
+
+## Détecter et traiter les valeurs aberrantes
+
+Une valeur aberrante est une observation très éloignée de la masse des données. Ses causes sont de deux natures : une **erreur** de saisie ou de capteur, comme un montant multiplié par mille, ou un **phénomène rare réel**, comme une commande exceptionnelle d'un grand compte. La distinction est métier : supprimer une erreur est nécessaire, supprimer une vente record fausse la compréhension de l'activité.
+
+Deux méthodes statistiques classiques permettent de les repérer. La méthode de l'écart interquartile calcule le premier quartile `Q1`, le troisième quartile `Q3` et l'écart `IQR` égal à `Q3` moins `Q1`. Les bornes de tolérance valent `Q1` moins 1,5 fois `IQR` et `Q3` plus 1,5 fois `IQR` ; toute valeur hors de cet intervalle est signalée. Cette méthode ne suppose aucune loi normale et résiste aux extrêmes, car les quartiles dépendent peu de la queue de distribution. La méthode du score Z standardise les valeurs avec `scipy.stats.zscore` et signale les écarts au delà de trois écarts types ; elle suppose une distribution approximativement symétrique et est sensible aux valeurs extrêmes elles mêmes.
+
+| Méthode | Calcul | Point fort | Limite |
+| --- | --- | --- | --- |
+| Écart interquartile | Bornes à 1,5 fois `IQR` hors de `Q1` et `Q3` | Robuste aux extrêmes | Peu adaptée aux distributions très asymétriques |
+| Score Z | `(valeur - moyenne) / écart type` | Simple, normalisé | Moyenne et écart type déformés par l'aberration |
+| Plafonnement | Remplacement par une borne | Conserve la ligne et son information | Atténue la queue réelle de la distribution |
+| Suppression | Retrait de la ligne | Élimine une erreur certaine | Perte d'information et biais si l'observation est réelle |
+
+Le **plafonnement**, aussi appelé winsorization, consiste à remplacer les valeurs au delà des bornes par la borne elle même (avec `.clip(lower=..., upper=...)`) plutôt qu'à supprimer les lignes. Il limite l'impact d'une erreur sur une moyenne tout en conservant l'observation pour les autres colonnes. La comparaison entre moyenne et médiane avant et après plafonnement montre immédiatement l'effet d'une seule valeur extrême sur un indicateur agrégé.
+
+```python title="outliers_iqr.py"
+import numpy as np
+import pandas as pd
+from scipy.stats import zscore
+
+rng = np.random.default_rng(42)
+montants = np.round(rng.normal(1200, 250, 40), 2)
+montants[0] = 98500.00
+df = pd.DataFrame({"ville": ["Dakar"] * 40, "montant": montants})
+
+q1, q3 = df["montant"].quantile([0.25, 0.75])
+iqr = q3 - q1
+borne_basse, borne_haute = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+aberrants = df[(df["montant"] < borne_basse) | (df["montant"] > borne_haute)]
+df["score_z"] = zscore(df["montant"])
+plafonne = df["montant"].clip(lower=borne_basse, upper=borne_haute)
+
+print(f"Q1 : {q1:.2f} | Q3 : {q3:.2f} | IQR : {iqr:.2f}")
+print(f"Bornes : {borne_basse:.2f} | {borne_haute:.2f}")
+print("Aberrants détectés :", len(aberrants), "| score Z :", round(float(aberrants["score_z"].iloc[0]), 2))
+print(f"Moyenne brute : {df['montant'].mean():.2f} | moyenne plafonnée : {plafonne.mean():.2f}")
+print(f"Médiane brute : {df['montant'].median():.2f} | médiane plafonnée : {plafonne.median():.2f}")
+```
+
+## Pipeline complet de nettoyage reproductible
+
+Un pipeline réel enchaîne les étapes dans un ordre réfléchi : décodage et types, normalisation texte, déduplication, traitement des absences, puis traitement des aberrantes. Chaque étape produit une mesure de contrôle afin de pouvoir justifier chaque ligne supprimée ou modifiée. Le jeu ci dessous contient volontairement des espaces, des casses diverses, un doublon, des marqueurs texte, une date invalide, un montant invalide et une valeur aberrante.
+
+```python title="pipeline_nettoyage.py"
+import io
+import pandas as pd
+
+brut_csv = (
+    "ville;age;montant;date;statut\n"
+    "Dakar;32;1200,50;2026-01-05;Payée\n"
+    " Dakar ;32;1200,50;2026-01-05;Payée\n"
+    "Thiès;inconnu;980,00;2026-01-06;En attente\n"
+    "Saint Louis;41;N/A;2026-01-07;Payée\n"
+    "Paris;29;1350,00;date invalide;Payée\n"
+    "Abidjan;55;990000,00;2026-01-09;Payée\n"
+    "Dakar;douze;1450,00;2026-01-10;Annulée\n"
+    "Thiès;36;1100,00;2026-01-11;Payée\n"
+)
+brut = pd.read_csv(
+    io.StringIO(brut_csv), sep=";", decimal=",",
+    na_values=["inconnu", "N/A", ""], dtype={"ville": "string"},
+)
+df = brut.copy()
+print("Étape 0 :", df.shape, "| absences :", int(df.isna().sum().sum()))
+
+df["ville"] = df["ville"].str.strip().str.title()
+df["statut"] = df["statut"].str.strip().str.lower()
+df = df.drop_duplicates()
+print("Étape 1 doublons :", df.shape, "| lignes retirées :", len(brut) - len(df))
+
+df["age"] = pd.to_numeric(df["age"], errors="coerce").astype("Int64")
+df["montant"] = pd.to_numeric(df["montant"], errors="coerce")
+df["date"] = pd.to_datetime(df["date"], errors="coerce")
+print("Étape 2 types :", df.dtypes.astype(str).to_dict())
+
+q1, q3 = df["montant"].quantile([0.25, 0.75])
+borne_haute = q3 + 1.5 * (q3 - q1)
+anomalies = int((df["montant"] > borne_haute).sum())
+df["montant"] = df["montant"].clip(upper=borne_haute)
+df["montant"] = df["montant"].fillna(df["montant"].median())
+df["age"] = df["age"].fillna(df.groupby("ville")["age"].transform("median"))
+print("Étape 3 aberrantes plafonnées :", anomalies, "| borne haute :", round(borne_haute, 2))
+print("Étape 4 absences restantes :", df.isna().sum().to_dict())
+print(df.round(2).to_string(index=False))
+```
+
+Ce rapport chiffré est la meilleure garantie de reproductibilité : un relecteur peut vérifier le nombre exact de doublons retirés, la borne utilisée pour le plafonnement et l'absence de valeurs manquantes résiduelles sur les colonnes critiques. En production, ces règles se encapsulent dans une fonction `nettoyer(df)` testée sur des cas limites, puis s'intègrent à un pipeline de machine learning pour éviter toute fuite d'information entre entraînement et évaluation.
+
+## Pièges classiques et bonnes pratiques
+
+- **Imputer avant de détecter les aberrantes** : une médiane calculée sur des valeurs non nettoyées peut être déformée ; fixez l'ordre des étapes et documentez le.
+- **Remplacer les absences par zéro sans réflexion** : zéro est une mesure réelle pour un montant, pas une information manquante ; la distinction change radicalement les moyennes et les modèles.
+- **Supprimer toutes les lignes contenant un `NaN`** : sur une table large, `dropna()` peut éliminer la majorité des observations à cause de colonnes secondaires. Utilisez `subset` et `thresh`.
+- **Dédupliquer sans normaliser** : `"Dakar "` et `"dakar"` survivent à `drop_duplicates()` si le texte n'a pas été normalisé au préalable.
+- **Confondre valeur aberrante et erreur** : plafonner une commande record réelle masque un fait métier important. Validez toujours les bornes avec un expert du domaine.
+
+<Callout type="warn">
+
+Une imputation trop agressive réduit la variance apparente des données et peut conduire un modèle à surestimer sa confiance. Conservez une colonne indicatrice `colonne_etait_manquante` lorsque l'absence elle même porte de l'information, et appliquez toute imputation après la séparation entre jeu d'entraînement et jeu de test.
+
+</Callout>
+
+<Callout type="tip">
+
+Écrivez le pipeline de nettoyage comme une suite de petites fonctions pures qui renvoient un nouveau `DataFrame` et un dictionnaire de statistiques de contrôle. Le code reste testable, auditables et réutilisable sur de nouveaux exports sans recopier de_cellules.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Méthode ou paramètre | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `isna`, `notna`, `isna().sum()` | Détecter et compter les absences | `df.isna().mean().mul(100)` |
+| `read_csv(na_values=)` | Reconnaître les marqueurs texte d'absence | `na_values=['inconnu', 'N/A']` |
+| `dropna(axis, how, subset, thresh)` | Supprimer lignes ou colonnes selon un critère | `df.dropna(subset=['ca'])` |
+| `fillna`, `ffill`, `bfill` | Imputer par constante, médiane ou propagation | `s.fillna(s.median())` |
+| `groupby(...).transform('median')` | Imputer par statistique de groupe | `g['age'].transform('median')` |
+| `duplicated`, `drop_duplicates` | Détecter et retirer les doublons | `df.drop_duplicates(subset=['id'])` |
+| `convert_dtypes`, `to_numeric` | Normaliser les types et coérer les erreurs | `pd.to_numeric(s, errors='coerce')` |
+| `quantile`, `zscore`, `clip` | Repérer et plafonner les valeurs aberrantes | `s.clip(upper=borne_haute)` |
+
+Points essentiels à retenir :
+
+- Une absence n'est pas toujours `NaN` : declarez `na_values` à l'importation et vérifiez `dtypes` avant tout calcul.
+- Le mécanisme MCAR, MAR ou MNAR détermine si la suppression, l'imputation simple ou l'imputation par groupe est défendable.
+- Normalisez le texte avant de dédupliquer, et convertissez les types avec `errors='coerce'` pour transformer les saisies invalides en valeurs traitables.
+- L'écart interquartile offre une détection robuste des valeurs aberrantes ; le plafonnement conserve les lignes et limite l'impact sur les moyennes.
+
+Le livrable de ce chapitre est un **pipeline de nettoyage d'un jeu de données** produisant une table exploitable et un rapport chiffré de chaque étape. À la fin de ce module, vous savez diagnostiquer la qualité d'une source, corriger absences, doublons, types et extrêmes de façon justifiée, et livrer un jeu de données fiable pour la modélisation.
+
+## Exercices d'application
+
+<Exercise n="1" title="Détecter et imputer par médiane de groupe" level="Échauffement">
+
+Créez un `DataFrame` de six clients avec `ville` (`Dakar`, `Dakar`, `Thiès`, `Thiès`, `Paris`, `Paris`) et `age` (`28`, manquant, `34`, `36`, `45`, manquant). Calculez le nombre et le pourcentage d'absences, puis imputez chaque `age` manquant par la médiane d'âge de sa ville avec `transform`. Affichez le tableau final et la moyenne d'âge avant et après imputation.
+
+</Exercise>
+
+<Solution>
+
+La médiane de Dakar vaut 28 et celle de Paris vaut 45 : l'imputation par groupe reflète les différences locales, contrairement à une médiane globale unique.
+
+```python title="exercice_1.py"
+import pandas as pd
+
+clients = pd.DataFrame({
+    "ville": ["Dakar", "Dakar", "Thiès", "Thiès", "Paris", "Paris"],
+    "age": [28.0, None, 34.0, 36.0, 45.0, None],
+})
+print("Absences :", clients.isna().sum().to_dict(),
+      "| taux :", round(float(clients.isna().mean().iloc[0]) * 100, 1), "%")
+print("Moyenne avant :", round(float(clients["age"].mean()), 2))
+clients["age"] = clients["age"].fillna(
+    clients.groupby("ville")["age"].transform("median")
+)
+print("Moyenne après :", round(float(clients["age"].mean()), 2))
+print(clients.to_string(index=False))
+```
+
+</Solution>
+
+<Exercise n="2" title="Normaliser des enregistrements doubles et hétérogènes" level="Application">
+
+À partir d'une chaîne CSV avec séparateur point virgule et virgule décimale, contenant huit lignes avec des espaces de bord, des casses diverses (`"Dakar "`, `"dakar"`), un doublon exact, une date invalide et un âge texte `'douze'`, appliquez `na_values`, normalisez le texte, supprimez les doublons, convertissez `age` et `date` avec `errors='coerce'` et affichez un rapport du nombre de lignes retirées à chaque étape.
+
+</Exercise>
+
+<Solution>
+
+La normalisation du texte précède la déduplication, puis `pd.to_numeric` et `pd.to_datetime` avec `errors='coerce'` transforment les saisies invalides en valeurs manquantes explicites.
+
+```python title="exercice_2.py"
+import io
+import pandas as pd
+
+texte = (
+    "ville;age;montant;date\n"
+    "Dakar;32;1200,50;2026-01-05\n"
+    "Dakar;32;1200,50;2026-01-05\n"
+    " Dakar ;29;980,00;2026-01-06\n"
+    "dakar;douze;1100,00;2026-01-07\n"
+    "Thiès;35;1050,00;date invalide\n"
+    "Thiès;41;1300,00;2026-01-09\n"
+    "Paris;inconnu;1600,00;2026-01-10\n"
+    "Paris;38;N/A;2026-01-11\n"
+)
+df = pd.read_csv(
+    io.StringIO(texte), sep=";", decimal=",",
+    na_values=["inconnu", "N/A", ""],
+)
+n0 = len(df)
+df["ville"] = df["ville"].str.strip().str.title()
+df = df.drop_duplicates()
+print("Lignes retirées comme doublons :", n0 - len(df))
+df["age"] = pd.to_numeric(df["age"], errors="coerce").astype("Int64")
+df["montant"] = pd.to_numeric(df["montant"], errors="coerce")
+df["date"] = pd.to_datetime(df["date"], errors="coerce")
+print("Absences après conversion :", df.isna().sum().to_dict())
+print(df.to_string(index=False))
+```
+
+</Solution>
+
+<Exercise n="3" title="Détecter et plafonner une valeur aberrante" level="Approfondissement">
+
+Générez trente montants avec `np.random.default_rng(42)` suivant une loi normale de moyenne 1200 et d'écart type 250, puis injectez une valeur erronée de 98500,00. Calculez `Q1`, `Q3`, `IQR`, les bornes à 1,5 fois `IQR`, le score Z de scipy de la valeur aberrante, puis plafonnez la colonne avec `clip`. Affichez la moyenne, la médiane et l'écart type avant et après plafonnement, ainsi que le nombre de valeurs modifiées.
+
+</Exercise>
+
+<Solution>
+
+Le score Z de la valeur injectée est très supérieur à trois et la borne supérieure interquartile Isole uniquement cette erreur. Le plafonnement ramène la moyenne à proximité de la médiane sans supprimer la ligne.
+
+```python title="exercice_3.py"
+import numpy as np
+import pandas as pd
+from scipy.stats import zscore
+
+rng = np.random.default_rng(42)
+montants = np.round(rng.normal(1200, 250, 30), 2)
+montants[0] = 98500.00
+s = pd.Series(montants, name="montant")
+
+q1, q3 = s.quantile([0.25, 0.75])
+iqr = q3 - q1
+basse, haute = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+modifiees = int(((s < basse) | (s > haute)).sum())
+z_max = float(zscore(s).max())
+plafonnee = s.clip(lower=basse, upper=haute)
+
+print(f"Q1 : {q1:.2f} | Q3 : {q3:.2f} | IQR : {iqr:.2f}")
+print(f"Bornes : {basse:.2f} | {haute:.2f} | valeurs modifiées : {modifiees}")
+print(f"Score Z maximal : {z_max:.2f}")
+print(f"Moyenne : {s.mean():.2f} avant, {plafonnee.mean():.2f} après")
+print(f"Médiane : {s.median():.2f} avant, {plafonnee.median():.2f} après")
+print(f"Écart type : {s.std():.2f} avant, {plafonnee.std():.2f} après")
+```
+</Solution>

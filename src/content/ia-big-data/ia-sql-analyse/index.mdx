@@ -1,0 +1,805 @@
+# SQL avancé pour l'analyse de données avec Python
+
+## Objectifs pédagogiques
+
+- Expliquer pourquoi SQL reste un outil central du travail d'analyse de données et situer le rôle de SQLite.
+- Construire et interroger une base relationnelle avec des filtres, agrégations et regroupements maîtrisés.
+- Écrire des jointures variées (INNER, LEFT, RIGHT, FULL, auto jointure, anti jointure) en comprenant leur effet.
+- Utiliser les fonctions de fenêtre pour calculer des classements, cumuls et comparaisons temporelles sans réduire les lignes.
+- Intégrer SQL et pandas proprement avec des requêtes paramétrées pour produire des analyses fiables.
+
+## Prérequis
+
+Ce chapitre suppose de connaître les bases de Python et de pandas vues dans les modules précédents (DataFrames, filtres, groupby). Il s'appuie aussi sur la compréhension des tables et des formats de données présentée dans les chapitres sur pandas et sur l'écosystème Big Data.
+
+## Pourquoi SQL reste incontournable
+
+SQL (Structured Query Language) est le langage standard d'interrogation des données relationnelles depuis les années 1970. Pour un data scientist, il reste incontournable pour plusieurs raisons pratiques.
+
+- La majorité du travail exploratoire commence dans la base, là où vivent les données, ce qui évite de rapatrier des millions de lignes inutilement.
+- SQL est un standard universel : la même logique s'applique sur SQLite, PostgreSQL, MySQL, DuckDB, BigQuery ou Spark SQL, avec quelques différences de dialecte.
+- Les moteurs SQL optimisent eux mêmes le plan d'exécution (ordre des jointures, usage des index), ce qui est souvent plus efficace qu'un traitement artisanal.
+- SQL exprime de façon déclarative des questions complexes (agrégations, fenêtres, jointures) en quelques lignes lisibles.
+
+Dans ce chapitre nous utilisons **SQLite en mémoire** via `sqlite3.connect(':memory:')`. C'est un moteur embarqué, sans serveur, idéal pour apprendre et pour prototyper. Les fonctions de dates et certaines syntaxes diffèrent légèrement d'un moteur à l'autre (PostgreSQL possède par exemple `DATE_TRUNC`), mais les concepts sont identiques.
+
+<Callout type="info">
+
+SQLite 3.50, embarqué avec Python 3.14, supporte les fonctions de fenêtre, les expressions de table communes (CTE) et même `RIGHT JOIN` et `FULL OUTER JOIN`. Nous allons le vérifier et l'exploiter concrètement.
+
+</Callout>
+
+## Construire une mini base relationnelle
+
+Nous travaillons avec trois tables liées : `clients`, `produits` et `commandes`. Chaque bloc Python de ce chapitre recrée cette base pour rester autonome.
+
+```python title="creer_base.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (
+        id_client INTEGER PRIMARY KEY,
+        nom TEXT,
+        ville TEXT,
+        segment TEXT,
+        date_inscription TEXT
+    );
+    CREATE TABLE produits (
+        id_produit INTEGER PRIMARY KEY,
+        nom TEXT,
+        categorie TEXT,
+        prix_unitaire REAL
+    );
+    CREATE TABLE commandes (
+        id_commande INTEGER PRIMARY KEY,
+        id_client INTEGER,
+        id_produit INTEGER,
+        quantite INTEGER,
+        date_commande TEXT,
+        statut TEXT
+    );
+    INSERT INTO clients VALUES
+        (1,'Awa Diallo','Dakar','VIP','2024-01-10'),
+        (2,'Moussa Kane','Abidjan','Standard','2024-02-15'),
+        (3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),
+        (4,'Koffi Mensah','Lome','Standard','2024-03-05'),
+        (5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),
+        (6,'Jean Koffi','Abidjan','Standard','2024-01-28'),
+        (7,'Mariam Traore','Bamako','VIP','2023-12-01'),
+        (8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),
+        (9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES
+        (1,'Smartphone A1','electronique',85000),
+        (2,'Laptop Pro','electronique',420000),
+        (3,'Casque Audio','accessoire',15000),
+        (4,'Chargeur USB','accessoire',5000),
+        (5,'Tablette 10','electronique',160000),
+        (6,'Sac Laptop','accessoire',18000),
+        (7,'Montre Connectee','electronique',55000),
+        (8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES
+        (101,1,1,1,'2024-06-01','livree'),
+        (102,1,3,2,'2024-06-15','livree'),
+        (103,2,2,1,'2024-06-20','livree'),
+        (104,3,5,1,'2024-07-02','livree'),
+        (105,3,4,3,'2024-07-10','annulee'),
+        (106,4,1,1,'2024-07-15','livree'),
+        (107,5,3,1,'2024-07-20','en_attente'),
+        (108,1,2,1,'2024-08-01','livree'),
+        (109,6,6,2,'2024-08-05','livree'),
+        (110,7,1,2,'2024-08-10','livree'),
+        (111,7,7,1,'2024-08-18','livree'),
+        (112,2,4,4,'2024-08-20','livree'),
+        (113,3,1,1,'2024-09-01','livree'),
+        (114,8,3,1,'2024-09-05','livree'),
+        (115,1,4,5,'2024-09-10','livree'),
+        (116,4,7,1,'2024-09-15','annulee'),
+        (117,6,2,1,'2024-09-20','livree'),
+        (118,7,5,1,'2024-10-01','livree'),
+        (119,2,3,2,'2024-10-05','en_attente'),
+        (120,3,2,1,'2024-10-10','livree'),
+        (121,1,7,1,'2024-10-15','livree'),
+        (122,5,4,2,'2024-10-20','livree'),
+        (123,9,1,1,'2024-10-25','livree'),
+        (124,9,6,1,'2024-10-28','livree'),
+        (125,7,3,1,'2024-11-01','livree'),
+        (126,3,6,1,'2024-11-05','livree'),
+        (127,2,1,1,'2024-11-10','livree'),
+        (128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+clients = pd.read_sql_query("SELECT * FROM clients", conn)
+commandes = pd.read_sql_query("SELECT * FROM commandes", conn)
+print("clients :", clients.shape)
+print("produits:", pd.read_sql_query("SELECT COUNT(*) AS n FROM produits", conn)['n'][0])
+print("commandes:", commandes.shape)
+print(clients.head(3).to_string(index=False))
+conn.close()
+```
+
+La base est petite mais réaliste : plusieurs clients, plusieurs catégories de produits, des statuts variés. Cette structure suffit pour illustrer toutes les jointures et les fonctions de fenêtre.
+
+## Fondamentaux analytiques essentiels
+
+### Sélection, filtres et tri
+
+Les requêtes de lecture commencent par `SELECT`. On peut sélectionner des colonnes, des expressions calculées et des alias.
+
+```python title="select_filtres.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+    CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+    CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+    INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+q1 = """
+SELECT nom, ville, segment
+FROM clients
+WHERE ville IN ('Dakar', 'Abidjan')
+  AND segment != 'Occasionnel'
+ORDER BY ville, nom;
+"""
+print(pd.read_sql_query(q1, conn).to_string(index=False))
+
+q2 = """
+SELECT nom, prix_unitaire
+FROM produits
+WHERE prix_unitaire BETWEEN 10000 AND 100000
+ORDER BY prix_unitaire DESC
+LIMIT 4;
+"""
+print("\nProduits entre 10000 et 100000 :")
+print(pd.read_sql_query(q2, conn).to_string(index=False))
+conn.close()
+```
+
+Points à retenir :
+
+- `WHERE` filtre les lignes avant l'agrégation. Les opérateurs `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `LIKE` couvrent la plupart des besoins.
+- `LIKE 'A%'` trouve les chaînes qui commencent par A, `LIKE '%son%'` celles qui contiennent « son ». Le caractère `_` remplace exactement un caractère.
+- `IS NULL` et `IS NOT NULL` testent les valeurs manquantes. L'expression `= NULL` ne renvoie jamais vrai car SQL utilise une logique à trois valeurs (vrai, faux, inconnu) : toute comparaison avec NULL donne inconnu.
+- `ORDER BY ... DESC` trie, `LIMIT` restreint le nombre de lignes, `OFFSET` permet la pagination.
+
+### Agrégations et regroupements
+
+Les fonctions d'agrégation résument plusieurs lignes en une seule valeur.
+
+```python title="agregations.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+    CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+    CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+    INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+q = """
+SELECT
+    statut,
+    COUNT(*) AS nb_commandes,
+    COUNT(DISTINCT id_client) AS nb_clients_distincts,
+    SUM(quantite) AS qte_totale,
+    ROUND(AVG(quantite), 2) AS qte_moyenne
+FROM commandes
+GROUP BY statut
+HAVING COUNT(*) >= 2
+ORDER BY nb_commandes DESC;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+Règles fondamentales :
+
+- `COUNT(*)` compte les lignes. `COUNT(colonne)` ignore les valeurs NULL. `COUNT(DISTINCT colonne)` compte les valeurs différentes.
+- `SUM` et `AVG` ignorent aussi les NULL. `MIN` et `MAX` fonctionnent sur les nombres, les textes et les dates.
+- Toute colonne du `SELECT` qui n'est pas dans une fonction d'agrégation doit apparaître dans le `GROUP BY`.
+- `WHERE` filtre les lignes avant le regroupement, `HAVING` filtre les groupes après le regroupement.
+
+### Ordre logique d'exécution d'une requête
+
+Comprendre l'ordre logique évite la majorité des erreurs des débutants :
+
+1. `FROM` (et les jointures) : on rassemble les tables sources.
+2. `WHERE` : on filtre les lignes.
+3. `GROUP BY` : on forme les groupes.
+4. `HAVING` : on filtre les groupes.
+5. `SELECT` : on calcule les colonnes de sortie et les alias.
+6. `ORDER BY` : on trie le résultat.
+7. `LIMIT` / `OFFSET` : on restreint le nombre de lignes renvoyées.
+
+C'est pour cela qu'un alias défini dans `SELECT` ne peut pas être utilisé dans `WHERE` (car `WHERE` est évalué avant `SELECT`), mais peut l'être dans `ORDER BY`.
+
+## Jointures SQL
+
+Les jointures relient les tables par des clés communes. Elles sont au cœur de l'analyse relationnelle.
+
+### INNER JOIN et LEFT JOIN
+
+```python title="jointures_base.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+    CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+    CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+    INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+q_inner = """
+SELECT c.nom, p.nom AS produit, o.quantite, o.statut
+FROM commandes o
+INNER JOIN clients c ON c.id_client = o.id_client
+INNER JOIN produits p ON p.id_produit = o.id_produit
+WHERE o.statut = 'livree'
+ORDER BY o.date_commande DESC
+LIMIT 6;
+"""
+print("INNER JOIN (6 dernières livrées) :")
+print(pd.read_sql_query(q_inner, conn).to_string(index=False))
+
+q_left = """
+SELECT c.nom,
+       COALESCE(SUM(o.quantite * p.prix_unitaire), 0) AS ca_total
+FROM clients c
+LEFT JOIN commandes o ON o.id_client = c.id_client AND o.statut = 'livree'
+LEFT JOIN produits p ON p.id_produit = o.id_produit
+GROUP BY c.id_client, c.nom
+ORDER BY ca_total DESC;
+"""
+print("\nLEFT JOIN (CA par client, 0 si aucune commande livrée) :")
+print(pd.read_sql_query(q_left, conn).to_string(index=False))
+conn.close()
+```
+
+`INNER JOIN` ne garde que les lignes qui correspondent des deux côtés. `LEFT JOIN` conserve toutes les lignes de la table de gauche et met `NULL` quand il n'y a pas de correspondance à droite. `COALESCE` remplace `NULL` par une valeur de secours, ici 0.
+
+### RIGHT JOIN, FULL OUTER JOIN, auto jointure et anti jointure
+
+```python title="jointures_avancees.py"
+import sqlite3
+import pandas as pd
+
+conn = sqlite3.connect(":memory:")
+conn.executescript("""
+CREATE TABLE employes (id_emp INTEGER, nom TEXT, id_manager INTEGER);
+INSERT INTO employes VALUES (1,'Awa',NULL),(2,'Moussa',1),(3,'Fatou',1),(4,'Koffi',2),(5,'Ama',2);
+CREATE TABLE a (id INTEGER);
+CREATE TABLE b (id INTEGER, aid INTEGER);
+INSERT INTO a VALUES (1),(2);
+INSERT INTO b VALUES (10,2),(11,3);
+""")
+
+# Auto jointure : employé et son manager
+q_self = """
+SELECT e.nom AS employe, m.nom AS manager
+FROM employes e
+LEFT JOIN employes m ON m.id_emp = e.id_manager
+ORDER BY e.id_emp;
+"""
+print("Auto jointure (employé / manager) :")
+print(pd.read_sql_query(q_self, conn).to_string(index=False))
+
+# RIGHT JOIN (supporté par SQLite 3.39+)
+q_right = "SELECT a.id AS id_a, b.id AS id_b FROM a RIGHT JOIN b ON a.id = b.aid ORDER BY b.id;"
+print("\nRIGHT JOIN :")
+print(pd.read_sql_query(q_right, conn).to_string(index=False))
+
+# FULL OUTER JOIN
+q_full = """
+SELECT a.id AS id_a, b.id AS id_b
+FROM a FULL OUTER JOIN b ON a.id = b.aid
+ORDER BY COALESCE(a.id, 99), COALESCE(b.id, 99);
+"""
+print("\nFULL OUTER JOIN :")
+print(pd.read_sql_query(q_full, conn).to_string(index=False))
+
+# Anti jointure : clients sans commande livrée
+conn.executescript("""
+CREATE TABLE clients2 (id_client INTEGER, nom TEXT);
+CREATE TABLE commandes2 (id_commande INTEGER, id_client INTEGER, statut TEXT);
+INSERT INTO clients2 VALUES (1,'Awa'),(2,'Moussa'),(3,'Fatou');
+INSERT INTO commandes2 VALUES (100,1,'livree'),(101,2,'annulee');
+""")
+q_anti = """
+SELECT c.nom
+FROM clients2 c
+LEFT JOIN commandes2 o ON o.id_client = c.id_client AND o.statut = 'livree'
+WHERE o.id_commande IS NULL;
+"""
+print("\nAnti jointure (clients sans commande livrée) :")
+print(pd.read_sql_query(q_anti, conn).to_string(index=False))
+conn.close()
+```
+
+Points importants :
+
+- `RIGHT JOIN` conserve toutes les lignes de la table de droite. Il est équivalent à un `LEFT JOIN` en inversant l'ordre des tables. SQLite moderne le supporte.
+- `FULL OUTER JOIN` conserve les lignes des deux côtés. Sur des moteurs plus anciens, on l'émule par l'union d'un LEFT JOIN et d'une anti jointure.
+- L'auto jointure relie une table à elle même (utile pour les hiérarchies).
+- L'anti jointure (`LEFT JOIN ... WHERE droite.id IS NULL`) retrouve les lignes sans correspondance. Préférez `NOT EXISTS` à `NOT IN` quand la colonne peut contenir des NULL, car `NOT IN` renvoie un résultat vide dès qu'un NULL apparaît dans la sous liste.
+
+## Sous requêtes et CTE
+
+Une sous requête est une requête imbriquée dans une autre. Une CTE (Common Table Expression) nomme un résultat intermédiaire avec `WITH`, ce qui améliore beaucoup la lisibilité.
+
+```python title="cte.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+    CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+    CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+    INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+q = """
+WITH ca_client AS (
+    SELECT c.id_client, c.nom, c.segment,
+           SUM(o.quantite * p.prix_unitaire) AS ca
+    FROM clients c
+    JOIN commandes o ON o.id_client = c.id_client AND o.statut = 'livree'
+    JOIN produits p ON p.id_produit = o.id_produit
+    GROUP BY c.id_client, c.nom, c.segment
+),
+moyenne AS (
+    SELECT AVG(ca) AS ca_moyen FROM ca_client
+)
+SELECT ca_client.nom, ca_client.segment, ca_client.ca,
+       ROUND(moyenne.ca_moyen, 0) AS ca_moyen_global
+FROM ca_client, moyenne
+WHERE ca_client.ca >= moyenne.ca_moyen
+ORDER BY ca_client.ca DESC;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+La CTE `ca_client` calcule le chiffre d'affaires par client, la CTE `moyenne` calcule la moyenne globale, puis la requête finale filtre les clients au dessus de la moyenne. On lit la requête de haut en bas, comme un récit, ce qui est beaucoup plus clair qu'une sous requête imbriquée à trois niveaux.
+
+## Fonctions de fenêtre
+
+Les fonctions de fenêtre sont la partie la plus puissante du SQL analytique. Contrairement à `GROUP BY` qui réduit les lignes, une fonction de fenêtre conserve toutes les lignes et ajoute une colonne calculée sur un groupe de lignes apparentées (la fenêtre).
+
+Syntaxe générale : `FONCTION() OVER (PARTITION BY ... ORDER BY ...)`.
+
+### Classements : ROW_NUMBER, RANK, DENSE_RANK
+
+```python title="fenetres_classement.py"
+import sqlite3
+import pandas as pd
+
+conn = sqlite3.connect(":memory:")
+conn.executescript("""
+CREATE TABLE scores (nom TEXT, equipe TEXT, points INTEGER);
+INSERT INTO scores VALUES
+('Awa','Nord',95),('Moussa','Nord',90),('Fatou','Nord',90),('Koffi','Nord',82),
+('Ama','Sud',88),('Jean','Sud',88),('Mariam','Sud',75),('Saliou','Sud',70);
+""")
+q = """
+SELECT nom, equipe, points,
+       ROW_NUMBER() OVER (PARTITION BY equipe ORDER BY points DESC) AS row_num,
+       RANK()       OVER (PARTITION BY equipe ORDER BY points DESC) AS rang,
+       DENSE_RANK() OVER (PARTITION BY equipe ORDER BY points DESC) AS rang_dense
+FROM scores
+ORDER BY equipe, points DESC;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+Différences sur des ex æquo : `ROW_NUMBER` attribue toujours un numéro unique (arbitraire en cas d'égalité), `RANK` saute un rang après une égalité (1, 2, 2, 4), `DENSE_RANK` ne saute pas (1, 2, 2, 3).
+
+### Top N par groupe
+
+```python title="top_n_par_groupe.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+    CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+    CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+    INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+q = """
+WITH ca_par_produit AS (
+    SELECT p.categorie, p.nom AS produit,
+           SUM(o.quantite * p.prix_unitaire) AS ca
+    FROM commandes o
+    JOIN produits p ON p.id_produit = o.id_produit
+    WHERE o.statut = 'livree'
+    GROUP BY p.categorie, p.nom
+),
+classement AS (
+    SELECT *,
+           ROW_NUMBER() OVER (PARTITION BY categorie ORDER BY ca DESC) AS rn
+    FROM ca_par_produit
+)
+SELECT categorie, produit, ca
+FROM classement
+WHERE rn = 1
+ORDER BY ca DESC;
+"""
+print("Meilleur produit par catégorie :")
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+Le motif CTE puis `ROW_NUMBER() ... = 1` est le patron standard pour répondre à « le meilleur X par groupe ».
+
+### Cumul, moyenne mobile, LAG et LEAD
+
+```python title="fenetres_temporelles.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+    CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+    CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+    INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+q = """
+WITH ca_mensuel AS (
+    SELECT substr(o.date_commande, 1, 7) AS mois,
+           SUM(o.quantite * p.prix_unitaire) AS ca
+    FROM commandes o
+    JOIN produits p ON p.id_produit = o.id_produit
+    WHERE o.statut = 'livree'
+    GROUP BY mois
+)
+SELECT mois, ca,
+       SUM(ca) OVER (ORDER BY mois ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS ca_cumule,
+       ROUND(AVG(ca) OVER (ORDER BY mois ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 0) AS moyenne_mobile_3,
+       LAG(ca) OVER (ORDER BY mois) AS ca_mois_prec,
+       ROUND(100.0 * (ca - LAG(ca) OVER (ORDER BY mois)) / LAG(ca) OVER (ORDER BY mois), 1) AS evolution_pct
+FROM ca_mensuel
+ORDER BY mois;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+On lit ici en une seule requête : le chiffre d'affaires mensuel, le cumul depuis le début, la moyenne mobile sur 3 mois, la valeur du mois précédent (`LAG`) et le pourcentage d'évolution. Sans fonctions de fenêtre, il faudrait plusieurs sous requêtes complexes et moins performantes.
+
+### NTILE et segmentation
+
+```python title="ntile.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+    CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+    CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+    INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+q = """
+WITH ca_client AS (
+    SELECT c.nom, SUM(o.quantite * p.prix_unitaire) AS ca
+    FROM clients c
+    JOIN commandes o ON o.id_client = c.id_client AND o.statut = 'livree'
+    JOIN produits p ON p.id_produit = o.id_produit
+    GROUP BY c.nom
+)
+SELECT nom, ca,
+       NTILE(4) OVER (ORDER BY ca DESC) AS quartile,
+       CASE
+           WHEN NTILE(4) OVER (ORDER BY ca DESC) = 1 THEN 'VIP'
+           WHEN NTILE(4) OVER (ORDER BY ca DESC) = 2 THEN 'Standard'
+           ELSE 'Occasionnel'
+       END AS segment_calcule
+FROM ca_client
+ORDER BY ca DESC;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+`NTILE(4)` découpe les lignes ordonnées en 4 groupes de taille proche. Combiné à `CASE WHEN`, il permet de construire une segmentation métier directement en SQL.
+
+## Fonctions pratiques et intégration avec pandas
+
+### CASE, COALESCE, CAST et dates
+
+`CASE WHEN ... THEN ... ELSE ... END` permet de créer des catégories conditionnelles. `COALESCE` remplace les NULL. `CAST` convertit un type. Sur SQLite, les dates se manipulent avec `strftime` ou `substr`.
+
+```python title="fonctions_pratiques.py"
+import sqlite3
+import pandas as pd
+
+def creer_base():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript("""
+    CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+    CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+    CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+    INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+    INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+    INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+    """)
+    return conn
+
+conn = creer_base()
+q = """
+SELECT c.nom,
+       COALESCE(SUM(o.quantite * p.prix_unitaire), 0) AS ca,
+       CASE
+           WHEN COALESCE(SUM(o.quantite * p.prix_unitaire), 0) >= 500000 THEN 'VIP'
+           WHEN COALESCE(SUM(o.quantite * p.prix_unitaire), 0) >= 100000 THEN 'Standard'
+           ELSE 'Occasionnel'
+       END AS segment_valeur,
+       CAST(COALESCE(SUM(o.quantite * p.prix_unitaire), 0) / 1000 AS INTEGER) AS ca_k
+FROM clients c
+LEFT JOIN commandes o ON o.id_client = c.id_client AND o.statut = 'livree'
+LEFT JOIN produits p ON p.id_produit = o.id_produit
+GROUP BY c.id_client, c.nom
+ORDER BY ca DESC;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+### Requêtes paramétrées et écriture vers SQL
+
+L'intégration pandas et SQL doit être sûre et propre. On utilise des paramètres `?` pour éviter les injections SQL, jamais de concaténation de chaînes avec des valeurs utilisateur.
+
+```python title="pandas_sql.py"
+import sqlite3
+import pandas as pd
+
+conn = sqlite3.connect(":memory:")
+conn.execute("CREATE TABLE ventes (ville TEXT, montant REAL, mois TEXT)")
+donnees = pd.DataFrame({
+    "ville": ["Dakar", "Abidjan", "Dakar", "Lome", "Abidjan", "Dakar"],
+    "montant": [120000, 95000, 180000, 60000, 145000, 210000],
+    "mois": ["2024-10", "2024-10", "2024-11", "2024-10", "2024-11", "2024-11"],
+})
+donnees.to_sql("ventes", conn, if_exists="append", index=False)
+
+# Requête paramétrée (sécurisée)
+ville_cible = "Dakar"
+requete = "SELECT mois, SUM(montant) AS ca FROM ventes WHERE ville = ? GROUP BY mois ORDER BY mois"
+res = pd.read_sql_query(requete, conn, params=(ville_cible,))
+print(f"Résultat pour {ville_cible} :")
+print(res.to_string(index=False))
+
+# Enchaînement SQL puis pandas
+tout = pd.read_sql_query("SELECT * FROM ventes", conn)
+pivot = tout.pivot_table(index="ville", columns="mois", values="montant", aggfunc="sum", fill_value=0)
+print("\nPivot pandas après lecture SQL :")
+print(pivot.to_string())
+conn.close()
+```
+
+<Callout type="warn">
+
+Ne construisez jamais une requête SQL en concaténant directement une valeur saisie par un utilisateur. La requête paramétrée `WHERE ville = ?` avec `params=(valeur,)` sépare le code SQL des données et protège contre l'injection SQL.
+
+</Callout>
+
+Pour l'analytique locale sur des fichiers Parquet, DuckDB est un moteur OLAP très rapide qui lit directement les fichiers sans serveur et avec une syntaxe SQL proche de PostgreSQL. Il complète très bien pandas sur les volumes intermédiaires.
+
+## Pièges classiques et bonnes pratiques
+
+- Confondre `WHERE` et `HAVING` : `WHERE` filtre les lignes avant le regroupement, `HAVING` filtre les groupes après.
+- Oublier qu'une colonne du `SELECT` hors agrégat doit être dans le `GROUP BY`.
+- Comparer à NULL avec `=` : utiliser `IS NULL` ou `IS NOT NULL`.
+- Utiliser `NOT IN` sur une sous requête qui peut contenir des NULL : préférer `NOT EXISTS`.
+- Faire des moyennes de moyennes sans pondération : toujours recalculer à partir des sommes et des effectifs.
+- Construire du SQL par concaténation de chaînes : toujours paramétrer.
+
+<Callout type="tip">
+
+Quand une requête devient difficile à lire, découpez la en CTE nommées avec `WITH`. Chaque CTE doit correspondre à une étape logique claire : base filtrée, agrégat, classement, puis sélection finale.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Mot clé / fonction | Rôle | Exemple |
+| --- | --- | --- |
+| `SELECT ... WHERE ...` | Filtrer et projeter des colonnes | `SELECT nom FROM clients WHERE ville = 'Dakar'` |
+| `GROUP BY` + `HAVING` | Agréger puis filtrer les groupes | `GROUP BY ville HAVING COUNT(*) >= 2` |
+| `INNER` / `LEFT JOIN` | Relier des tables | `FROM commandes o JOIN clients c ON ...` |
+| `ROW_NUMBER() OVER` | Numéroter dans une fenêtre | `ROW_NUMBER() OVER (PARTITION BY cat ORDER BY ca DESC)` |
+| `LAG` / `LEAD` | Comparer à la ligne précédente ou suivante | `LAG(ca) OVER (ORDER BY mois)` |
+| `WITH ... AS (...)` | Nommer une étape intermédiaire (CTE) | `WITH ca AS (SELECT ...) SELECT ...` |
+| `pd.read_sql_query` | Exécuter une requête et récupérer un DataFrame | `pd.read_sql_query(sql, conn, params=(v,))` |
+
+Points essentiels à retenir :
+
+- SQL permet de filtrer et agréger les données au plus près de leur stockage.
+- L'ordre logique d'exécution (FROM puis WHERE puis GROUP BY puis HAVING puis SELECT puis ORDER BY) explique la plupart des erreurs.
+- Les fonctions de fenêtre ajoutent des calculs puissants sans perdre le détail des lignes.
+- Les CTE rendent les requêtes complexes lisibles et maintenables.
+- Les requêtes paramétrées sont une règle de sécurité non négociable.
+
+Vous savez maintenant construire une base, écrire des requêtes analytiques avancées, utiliser les fonctions de fenêtre et connecter proprement SQL à pandas.
+
+## Exercices d'application
+
+<Exercise
+  n="1"
+  title="Filtrer et agréger"
+  level="Échauffement"
+>
+
+À partir de la base du chapitre, écrivez une requête SQL qui renvoie pour chaque ville le nombre de clients et le nombre de segments distincts, triés par nombre de clients décroissant.
+
+</Exercise>
+
+<Solution>
+
+On utilise `COUNT(*)` et `COUNT(DISTINCT segment)` avec un `GROUP BY` sur la ville.
+
+```python title="exo1_sql.py"
+import sqlite3
+import pandas as pd
+
+conn = sqlite3.connect(":memory:")
+conn.executescript("""
+CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+""")
+q = """
+SELECT ville,
+       COUNT(*) AS nb_clients,
+       COUNT(DISTINCT segment) AS nb_segments
+FROM clients
+GROUP BY ville
+ORDER BY nb_clients DESC, ville;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+</Solution>
+
+<Exercise
+  n="2"
+  title="Trouver les clients sans commande livrée"
+  level="Application"
+>
+
+En utilisant une anti jointure, listez les clients qui n'ont aucune commande avec le statut `livree`. Affichez leur nom et leur ville.
+
+</Exercise>
+
+<Solution>
+
+On fait un `LEFT JOIN` sur les commandes livrées puis on garde les lignes où la commande est absente (`NULL`). C'est le motif d'anti jointure.
+
+```python title="exo2_sql.py"
+import sqlite3
+import pandas as pd
+
+conn = sqlite3.connect(":memory:")
+conn.executescript("""
+CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+""")
+q = """
+SELECT c.nom, c.ville
+FROM clients c
+LEFT JOIN commandes o ON o.id_client = c.id_client AND o.statut = 'livree'
+WHERE o.id_commande IS NULL
+ORDER BY c.nom;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+</Solution>
+
+<Exercise
+  n="3"
+  title="Classer les clients par chiffre d'affaires cumulé"
+  level="Approfondissement"
+>
+
+Calculez le chiffre d'affaires livré par client, puis ajoutez le rang `DENSE_RANK` par ordre décroissant de chiffre d'affaires et un quartile `NTILE(4)`. Affichez le résultat trié.
+
+</Exercise>
+
+<Solution>
+
+On calcule le chiffre d'affaires dans une CTE puis on applique deux fonctions de fenêtre sur le même ensemble.
+
+```python title="exo3_sql.py"
+import sqlite3
+import pandas as pd
+
+conn = sqlite3.connect(":memory:")
+conn.executescript("""
+CREATE TABLE clients (id_client INTEGER PRIMARY KEY, nom TEXT, ville TEXT, segment TEXT, date_inscription TEXT);
+CREATE TABLE produits (id_produit INTEGER PRIMARY KEY, nom TEXT, categorie TEXT, prix_unitaire REAL);
+CREATE TABLE commandes (id_commande INTEGER PRIMARY KEY, id_client INTEGER, id_produit INTEGER, quantite INTEGER, date_commande TEXT, statut TEXT);
+INSERT INTO clients VALUES (1,'Awa Diallo','Dakar','VIP','2024-01-10'),(2,'Moussa Kane','Abidjan','Standard','2024-02-15'),(3,'Fatou Ndiaye','Dakar','VIP','2023-11-20'),(4,'Koffi Mensah','Lome','Standard','2024-03-05'),(5,'Ama Owusu','Accra','Occasionnel','2024-04-12'),(6,'Jean Koffi','Abidjan','Standard','2024-01-28'),(7,'Mariam Traore','Bamako','VIP','2023-12-01'),(8,'Saliou Ba','Dakar','Occasionnel','2024-05-18'),(9,'Yao Kouassi','Lome','Standard','2024-06-02');
+INSERT INTO produits VALUES (1,'Smartphone A1','electronique',85000),(2,'Laptop Pro','electronique',420000),(3,'Casque Audio','accessoire',15000),(4,'Chargeur USB','accessoire',5000),(5,'Tablette 10','electronique',160000),(6,'Sac Laptop','accessoire',18000),(7,'Montre Connectee','electronique',55000),(8,'Souris Sans Fil','accessoire',8000);
+INSERT INTO commandes VALUES (101,1,1,1,'2024-06-01','livree'),(102,1,3,2,'2024-06-15','livree'),(103,2,2,1,'2024-06-20','livree'),(104,3,5,1,'2024-07-02','livree'),(105,3,4,3,'2024-07-10','annulee'),(106,4,1,1,'2024-07-15','livree'),(107,5,3,1,'2024-07-20','en_attente'),(108,1,2,1,'2024-08-01','livree'),(109,6,6,2,'2024-08-05','livree'),(110,7,1,2,'2024-08-10','livree'),(111,7,7,1,'2024-08-18','livree'),(112,2,4,4,'2024-08-20','livree'),(113,3,1,1,'2024-09-01','livree'),(114,8,3,1,'2024-09-05','livree'),(115,1,4,5,'2024-09-10','livree'),(116,4,7,1,'2024-09-15','annulee'),(117,6,2,1,'2024-09-20','livree'),(118,7,5,1,'2024-10-01','livree'),(119,2,3,2,'2024-10-05','en_attente'),(120,3,2,1,'2024-10-10','livree'),(121,1,7,1,'2024-10-15','livree'),(122,5,4,2,'2024-10-20','livree'),(123,9,1,1,'2024-10-25','livree'),(124,9,6,1,'2024-10-28','livree'),(125,7,3,1,'2024-11-01','livree'),(126,3,6,1,'2024-11-05','livree'),(127,2,1,1,'2024-11-10','livree'),(128,1,5,1,'2024-11-15','livree');
+""")
+q = """
+WITH ca_client AS (
+    SELECT c.nom, SUM(o.quantite * p.prix_unitaire) AS ca
+    FROM clients c
+    JOIN commandes o ON o.id_client = c.id_client AND o.statut = 'livree'
+    JOIN produits p ON p.id_produit = o.id_produit
+    GROUP BY c.nom
+)
+SELECT nom, ca,
+       DENSE_RANK() OVER (ORDER BY ca DESC) AS rang_dense,
+       NTILE(4) OVER (ORDER BY ca DESC) AS quartile
+FROM ca_client
+ORDER BY ca DESC;
+"""
+print(pd.read_sql_query(q, conn).to_string(index=False))
+conn.close()
+```
+
+Le rang dense évite de sauter des positions en cas d'égalité, et le quartile donne une segmentation immédiate.
+
+</Solution>

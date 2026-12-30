@@ -1,0 +1,40 @@
+# Gradient Boosting, AdaBoost et XGBoost
+
+## Objectifs
+
+Vous allez comparer boosting et bagging, comprendre le rôle du taux d'apprentissage et choisir une implémentation adaptée aux données tabulaires.
+
+## Apprentissage séquentiel
+
+Le boosting ajoute des apprenants successifs qui corrigent les erreurs résiduelles de l'ensemble précédent. AdaBoost augmente l'influence des observations mal classées. Le Gradient Boosting optimise une fonction de perte par étapes, comme une descente de gradient dans l'espace des fonctions.
+
+```python title="gradient_boosting.py"
+from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.model_selection import cross_val_score
+
+X, y = load_breast_cancer(return_X_y=True)
+modele = HistGradientBoostingClassifier(
+    learning_rate=0.08, max_iter=120, max_leaf_nodes=15, random_state=42
+)
+scores = cross_val_score(modele, X, y, cv=5, scoring="roc_auc")
+print("AUC moyenne :", round(scores.mean(), 3))
+```
+
+```output
+AUC moyenne : environ 0.99
+```
+
+La valeur dépend de la version et des partitions. Conservez les mêmes plis lorsque vous comparez des modèles afin que la différence ne provienne pas du tirage.
+
+## Régulariser le boosting
+
+Un taux d'apprentissage faible demande davantage d'étapes mais peut généraliser plus régulièrement. La profondeur ou le nombre de feuilles détermine les interactions capturées. Utilisez une validation pour arrêter l'entraînement avant que l'erreur ne remonte. Les bibliothèques XGBoost, LightGBM et CatBoost apportent des fonctionnalités supplémentaires, mais nécessitent une installation et une validation adaptées au projet.
+
+## Comparaison équitable
+
+Comparez aux modèles de référence, aux forêts et à une baseline simple. Mesurez la latence, la mémoire et la stabilité, pas uniquement une métrique sur un seul découpage. Examinez les erreurs sur les sous groupes et vérifiez les variables susceptibles de révéler indirectement une information sensible.
+
+## Exercice
+
+Comparez une forêt et un Gradient Boosting sur les mêmes partitions stratifiées. Tracez la performance selon la complexité et documentez les réglages retenus.

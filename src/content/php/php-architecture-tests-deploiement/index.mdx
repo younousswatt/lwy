@@ -128,6 +128,32 @@ Exportez/importez les migrations ou scripts SQL via une procédure contrôlée. 
 XAMPP est un environnement de développement local, pas un serveur prêt à publier sur Internet. N'exposez pas phpMyAdmin ni les réglages par défaut sur un réseau public.
 </Callout>
 
+## Organiser le code autour des responsabilités
+
+Une application maintenable distingue les requêtes HTTP, les règles métier, les requêtes SQL et la présentation. Le contrôleur valide la requête et choisit la réponse; le modèle ou service applique une règle; le dépôt de données utilise PDO; la vue produit le HTML.
+
+Cette séparation n'impose pas un framework. Elle rend les dépendances visibles et limite les effets d'une modification. Un contrôleur qui construit lui-même du SQL, vérifie les mots de passe et concatène du HTML est un contre-exemple : il est difficile à tester et à sécuriser.
+
+### Configuration et secrets
+
+Les paramètres d'environnement changent selon la machine; les secrets ne doivent pas être versionnés. Le code lit une configuration externe et signale immédiatement une variable manquante plutôt que de continuer avec un mot de passe vide.
+
+Un fichier `.env` local n'est pas automatiquement sûr : assurez-vous qu'il est ignoré par Git, protégez-le sur la machine et ne le copiez pas dans un ticket. Dans le dépôt, documentez les noms attendus avec des valeurs fictives, jamais avec des identifiants réels.
+
+### Tests selon les niveaux
+
+- **Unitaire** : une fonction de validation ou une règle métier isolée.
+- **Intégration** : une requête PDO contre une base de test contrôlée.
+- **Parcours HTTP** : un utilisateur suit le formulaire et voit le résultat.
+
+Un test qui utilise la base de production comme environnement est un contre-exemple dangereux : il peut modifier ou effacer de vraies données. Utilisez un schéma de test jetable et des données fabriquées.
+
+### Déploiement et diagnostic
+
+Avant le déploiement, vérifiez la version PHP, les extensions requises, les permissions des dossiers, la configuration HTTPS, le mode d'affichage des erreurs et le mécanisme de sauvegarde. Un build local qui réussit ne prouve pas que le serveur possède les mêmes extensions ou variables.
+
+Les journaux doivent donner un identifiant de requête et une explication technique sans contenir de mot de passe, de jeton ou de données personnelles inutiles.
+
 ## Erreurs fréquentes
 
 **Commiter `vendor/` sans stratégie cohérente**

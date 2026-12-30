@@ -114,6 +114,43 @@ Lorsqu'une validation échoue, réaffichez seulement des valeurs de type attendu
 Une validation JavaScript ou HTML peut être désactivée ou contournée. Toute règle affectant les données doit être vérifiée sur le serveur, à chaque requête.
 </Callout>
 
+## Distinguer validation, encodage et autorisation
+
+Un formulaire HTML aide à saisir une donnée et peut effectuer une première validation dans le navigateur. Il n'est jamais la frontière de confiance : la requête HTTP peut être construite sans le formulaire. Le serveur doit donc vérifier chaque champ à chaque requête.
+
+Pour un titre de livre, le serveur peut exiger une chaîne non vide, supprimer les espaces de bord, limiter la longueur et vérifier qu'une création est permise à cet utilisateur. La règle dépend de l'usage; « nettoyer toutes les chaînes » sans préciser ce qu'on attend peut déformer les données.
+
+### Flux de traitement fiable
+
+1. Vérifier la méthode et la présence du champ.
+2. Valider le type, la longueur et les règles métier.
+3. Enregistrer avec une requête préparée.
+4. Rediriger après un succès avec le modèle POST/Redirect/GET.
+5. Échapper les valeurs à leur prochaine sortie HTML.
+
+Validation et échappement ne sont pas interchangeables. Valider un texte n'empêche pas qu'il contienne un caractère `<`; l'échappement HTML empêche ce caractère d'être interprété comme une balise, mais ne rend pas un titre trop long acceptable.
+
+```php
+$erreurs = [];
+$titreBrut = $_POST['titre'] ?? null;
+if (!is_string($titreBrut)) {
+    $erreurs['titre'] = 'Saisissez un titre valide.';
+} else {
+    $titre = trim($titreBrut);
+    if ($titre === '' || mb_strlen($titre) > 120) {
+        $erreurs['titre'] = 'Saisissez un titre de 1 à 120 caractères.';
+    }
+}
+```
+
+La conversion forcée en chaîne n'est appropriée que si la règle attend réellement un texte. Pour un identifiant numérique, validez plutôt un entier avec une fonction de validation et refusez le format incorrect.
+
+### Contre-exemple : confiance dans `required`
+
+`<input required>` améliore la saisie ordinaire, mais n'empêche pas une requête manuelle d'envoyer un champ vide. Même une valeur valide côté serveur doit être échappée lorsqu'elle est réaffichée dans un attribut HTML.
+
+Un message d'erreur doit être lié au champ, identifiable par un lecteur d'écran et suffisamment précis pour corriger l'entrée. Évitez les erreurs génériques qui ne disent ni quel champ ni quelle règle a échoué.
+
 ## Erreurs fréquentes
 
 **Faire confiance à `required`**

@@ -1,0 +1,476 @@
+# Pandas : Series, DataFrame et importation de fichiers
+
+## Objectifs pédagogiques
+
+- Expliquer la place de Pandas au dessus de NumPy et le rôle des données étiquetées dans un pipeline analytique.
+- Construire des objets Series et DataFrame à partir de listes, de dictionnaires, de tableaux NumPy et de séries.
+- Identifier les attributs structurants d'un DataFrame et interpréter les résultats de `info()`, `describe()` et `memory_usage(deep=True)`.
+- Manipuler l'index, les index hiérarchiques simples et la réindexation alignée sans perte de correspondance.
+- Importer et exporter des fichiers CSV, y compris les exports francophones avec point virgule et virgule décimale.
+- Charger des données JSON imbriquées, JSON Lines et Parquet en préservant les types, et décrire l'usage de Excel et des URL distantes.
+
+## Prérequis
+
+Vous maîtrisez les bases du langage Python (variables, listes, dictionnaires, fonctions) ainsi que les notions de listes, tuples, dictionnaires et ensembles. Vous avez suivi les modules « Panorama de l'IA, du Machine Learning et du Big Data », « Environnement de travail data et notebooks Jupyter » et « NumPy : création et structure des tableaux ». La connaissance des tableaux `ndarray`, de leur forme et de leurs types numériques facilite grandement la compréhension des structures Pandas.
+
+## La place de Pandas dans l'écosystème data
+
+NumPy stocke des valeurs dans des tableaux homogènes indexés par des entiers : cette organisation est rapide, mais elle oblige le développeur à mémoriser que la colonne 3 correspond au chiffre d'affaires et que la ligne 17 correspond au mois de mai. Pandas ajoute une couche d'étiquettes au dessus de NumPy. Une colonne porte un nom, une ligne porte un identifiant, et les opérations s'alignent automatiquement sur ces étiquettes plutôt que sur de simples positions.
+
+Trois propriétés distinguent un objet Pandas d'un tableau NumPy brut :
+
+- **Données hétérogènes** : une même table peut contenir des entiers, des flottants, des chaînes de caractères, des dates et des booléens, chaque colonne conservant son propre type.
+- **Données étiquetées** : les lignes forment un `Index` et les colonnes forment un `Index` de noms, ce qui rend le code lisible et auto documenté.
+- **Alignement automatique** : lors d'une addition ou d'une soustraction entre deux objets, Pandas fait correspondre les étiquettes, exactement comme le ferait un tableur, et insère `NaN` lorsqu'une étiquette est absente.
+
+| Critère | NumPy `ndarray` | Pandas `Series` | Pandas `DataFrame` |
+| --- | --- | --- | --- |
+| Dimensions | Une à plusieurs, arbitraires | Une seule | Deux |
+| Type des valeurs | Homogène | Homogène | Une type par colonne |
+| Étiquettes | Entiers positions uniquement | `Index` sur les lignes | `Index` sur les lignes et les colonnes |
+| Valeurs manquantes | `np.nan` uniquement pour le flottant | `NaN`, `None`, `pd.NA` | `NaN`, `None`, `pd.NA`, `NaT` |
+| Usage typique | Calcul numérique et algèbre linéaire | Une variable mesurée | Une table relationnelle en mémoire |
+
+En pratique, Pandas n remplace pas NumPy : il s'appuie dessus. Les colonnes numériques d'un `DataFrame` sont stockées en mémoire comme des blocs NumPy contigus, ce qui permet d'exécuter des calculs vectorisés très rapides tout en conservant une interface de haut niveau. Le flux de travail classique d'un projet data commence par l'importation d'un fichier dans un `DataFrame`, se poursuit par le nettoyage et l'agrégation, puis fournit des tableaux NumPy aux bibliothèques de machine learning.
+
+<Callout type="info">
+
+Le nom Pandas provient de l'expression « panel data », terme utilisé en économétrie pour désigner des observations répétées dans le temps. La version installée dans cet environnement est Pandas 3.0, dont les types nullables et l'absence de mutation sur place implicitent des habitudes modernes que nous appliquerons dès ce chapitre.
+
+</Callout>
+
+## La Series : structure, attributs et alignement
+
+Une `Series` est un tableau une dimension muni d'un index. Elle se crée depuis une liste, un dictionnaire, un scalaire ou un tableau NumPy. Lorsque la source est une liste, les étiquettes sont par défaut les entiers de 0 à la longueur moins un ; lorsqu'elle est un dictionnaire, les clés deviennent l'index ; lorsqu'elle est un scalaire, l'index doit être fourni explicitement et la valeur est répétée sur toutes les positions.
+
+```python title="series_creation.py"
+import pandas as pd
+
+notes = pd.Series([14, 16, 12, 18], name="note")
+ventes = pd.Series({"Dakar": 4200, "Thiès": 2750, "Kaolack": 5100}, name="ca")
+constante = pd.Series(100, index=["T1", "T2", "T3"], name="seuil")
+
+for titre, objet in [("notes", notes), ("ventes", ventes), ("constante", constante)]:
+    print(titre, "| index:", list(objet.index), "| dtype:", objet.dtype,
+          "| name:", objet.name, "| values:", objet.values.tolist())
+```
+
+```output
+notes | index: [0, 1, 2, 3] | dtype: int64 | name: note | values: [14, 16, 12, 18]
+ventes | index: ['Dakar', 'Thiès', 'Kaolack'] | dtype: int64 | name: ca | values: [4200, 2750, 5100]
+constante | index: ['T1', 'T2', 'T3'] | dtype: int64 | name: seuil | values: [100, 100, 100]
+```
+
+Quatre attributs suffisent à décrire toute `Series` : `.values` renvoie le tableau NumPy sous jacent, `.index` l'objet d'étiquettes, `.dtype` le type effectif des éléments et `.name` le nom de la variable. Ce nom devient le nom de colonne lorsque la `Series` est insérée dans un `DataFrame`.
+
+L'accès aux éléments se fait soit par position avec `s.iloc[i]`, soit par étiquette avec `s.loc[cle]`. L'indexation directe `s[cle]` fonctionne aussi, mais elle est ambiguë lorsque l'index contient des entiers : `s[2]` désigne alors l'étiquette 2 et non la troisième position. La règle professionnelle consiste à réserver `loc` aux étiquettes et `iloc` aux positions dès que le code quitte un exemple trivial.
+
+```python title="alignement.py"
+import pandas as pd
+
+ca_janvier = pd.Series({"Dakar": 4200, "Thiès": 2750, "Ziguinchor": 1800}, name="janvier")
+ca_fevrier = pd.Series({"Dakar": 4600, "Ziguinchor": 1950, "Kaolack": 5100}, name="fevrier")
+
+total = ca_janvier + ca_fevrier
+print(total.to_string())
+print("Villes sans donnée commune :", total[total.isna()].index.tolist())
+print("Somme des deux mois :", ca_janvier.add(ca_fevrier, fill_value=0).sum())
+```
+
+L'addition `ca_janvier + ca_fevrier` illustre l'alignement automatique. Dakar et Ziguinchor existent dans les deux séries et sont additionnées ; Thiès n'existe qu'en janvier et Kaolack qu'en février, donc le résultat contient `NaN` pour ces deux villes. La méthode `.add(other, fill_value=0)` traite les étiquettes manquantes comme zéro avant d'additionner, ce qui produit un total complet quand l'absence signifie réellement « aucune vente ». Si l'absence signifie « information non collectée », le `NaN` doit au contraire être conservé pour ne pas fausser les statistiques.
+
+## Le DataFrame : construction et copie
+
+Un `DataFrame` est une collection de `Series` partageant le même index. On le construit le plus souvent depuis un dictionnaire de listes de même longueur, depuis une liste de dictionnaires (forme typique d'une réponse d'API), depuis un tableau NumPy en précisant `columns` et `index`, ou depuis une `Series` unique.
+
+```python title="construction.py"
+import numpy as np
+import pandas as pd
+
+depuis_dict = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Ziguinchor"],
+    "region": ["Ouest", "Ouest", "Nord", "Ouest"],
+    "ca": [4200, 2750, 1300, 1800],
+})
+depuis_liste = pd.DataFrame([
+    {"ville": "Dakar", "ca": 4200},
+    {"ville": "Kaolack", "ca": 5100},
+])
+matrice = np.array([[1, 2], [3, 4], [5, 6]])
+depuis_ndarray = pd.DataFrame(matrice, columns=["a", "b"], index=["l1", "l2", "l3"])
+serie = pd.Series([10, 20, 30], index=["Dakar", "Thiès", "Kaolack"], name="stock")
+
+print("Depuis dictionnaire :", depuis_dict.shape, list(depuis_dict.columns))
+print(depuis_liste.to_string(index=False))
+print(depuis_ndarray.to_string())
+print("Depuis Series :", pd.DataFrame(serie).shape, pd.DataFrame(serie).columns.tolist())
+```
+
+La construction depuis un dictionnaire de listes exige des listes de longueurs identiques, sans quoi Pandas lève une `ValueError`. La liste de dictionnaires est plus souple : chaque dictionnaire décrit une ligne et les clés manquantes deviennent des `NaN`. Avec un `ndarray`, les noms de colonnes et d'index ne sont jamais déduits automatiquement, d'où l'usage systématique de `columns` et `index`. Enfin, `pd.DataFrame(une_serie)` transforme une `Series` en table d'une seule colonne portant le nom de la `Series`.
+
+La copie mérite une attention particulière. L'affectation `copie = df` ne duplication aucune donnée : les deux noms désignent le même objet en mémoire, et toute modification de `copie` se répercute sur `df`. Pour isoler réellement une table, utilisez `copie = df.copy()`, qui duplique l'index et les données. Cette discipline prévient une grande partie des erreurs silencieuses rencontrées lors des transformations successives.
+
+```python title="copie.py"
+import pandas as pd
+
+original = pd.DataFrame({"ville": ["Dakar", "Thiès"], "ca": [4200, 2750]})
+alias = original
+copie = original.copy()
+copie.loc[0, "ca"] = 9999
+
+print("Original après modification de la copie :")
+print(original.to_string(index=False))
+print("Alias partage t il les données :", alias is original)
+print("Copie indépendante :", copie is not original)
+```
+
+## Inspection, attributs et empreinte mémoire
+
+Avant toute analyse, un praticien inspecte systématiquement ses données : forme, types, présence de valeurs manquantes et consommation mémoire. Les attributs `shape` (nombre de lignes et de colonnes), `size` (nombre total de cellules), `ndim` (nombre de dimensions, toujours 2), `columns`, `index`, `dtypes` et `.T` (transposition) donnent une vue structurelle immédiate.
+
+```python title="inspection.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Kaolack", "Ziguinchor"],
+    "ca": [4200, 2750, 1300, 5100, 1800],
+    "quantite": [42, 28, 15, 51, 21],
+})
+print("shape:", ventes.shape, "| size:", ventes.size, "| ndim:", ventes.ndim)
+print("dtypes:", ventes.dtypes.to_dict())
+print("Transposée :", ventes.T.shape)
+print(ventes.head(3).to_string(index=False))
+print(ventes.tail(2).to_string(index=False))
+print("Échantillon :", ventes.sample(2, random_state=42)["ville"].tolist())
+print("Mémoire en octets :", int(ventes.memory_usage(deep=True).sum()))
+print(ventes.describe().round(1).to_string())
+```
+
+Les méthodes `head(n)` et `tail(n)` affichent les premières et dernières lignes, tandis que `sample(n, random_state=42)` prélève un échantillon reproductible : fixer la graine est indispensable pour qu'un rapport reste vérifiable. La méthode `info()` résume en une seule vue le nombre de lignes, les types, les valeurs non nulles et la mémoire. La méthode `describe()` calcule les statistiques descriptives des colonnes numériques ; avec `include='all'`, elle inclut aussi les colonnes textuelles (`count`, `unique`, `top`, `freq`). Enfin, `memory_usage(deep=True)` mesure la mémoire réellement occupée, y compris les chaînes de caractères, dont le stockage n'apparaît pas dans l'estimation superficielle.
+
+| Méthode ou attribut | Rôle principal | Exemple d'appel |
+| --- | --- | --- |
+| `shape`, `size`, `ndim` | Dimensions et nombre de cellules | `ventes.shape` |
+| `dtypes` | Type par colonne | `ventes.dtypes` |
+| `head`, `tail`, `sample` | Aperçu reproductible des lignes | `ventes.sample(5, random_state=42)` |
+| `info()` | Schéma, valeurs non nulles, mémoire | `ventes.info()` |
+| `describe(include='all')` | Statistiques numériques et texte | `ventes.describe(include='all')` |
+| `memory_usage(deep=True)` | Empreinte mémoire réelle en octets | `ventes.memory_usage(deep=True)` |
+
+## Index, index hiérarchique et réindexation
+
+L'index identifie les lignes. Il doit idéalement être unique et stable, comme un identifiant client ou une date. La méthode `set_index('ville')` promeut une colonne en index, et `reset_index()` ramène cet index dans les colonnes avec un index numérique par défaut. L'argument `drop=False` conserve la colonne d'origine lors de la promotion.
+
+```python title="indexation.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Kaolack"],
+    "mois": ["janvier", "janvier", "fevrier"],
+    "ca": [4200, 2750, 5100],
+})
+indexee = ventes.set_index("ville")
+print(indexee.to_string())
+print("Après reset_index :", ventes.reset_index(drop=True).shape)
+cible = ["Dakar", "Saint Louis", "Kaolack", "Thiès"]
+realignee = indexee.reindex(cible)
+print(realignee.to_string())
+```
+
+La réindexation `reindex(cible)` est une opération d'alignement : elle réorganise les lignes selon la liste demandée et introduit `NaN` pour toute étiquette absente, ici « Saint Louis ». On peut aussi combler immédiatement avec `reindex(cible, fill_value=0)` ou utiliser `method='ffill'` pour propager la dernière valeur connue sur un index ordonné.
+
+Un `MultiIndex`, ou index hiérarchique, empile plusieurs niveaux d'étiquettes. Il apparaît naturellement après `set_index(['ville', 'mois'])` ou après un regroupement sur deux colonnes. Il permet de sélectionner un niveau entier avec `df.loc['Dakar']` tout en gardant une table compacte.
+
+```python title="multiindex.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Dakar", "Thiès", "Thiès"],
+    "mois": ["janvier", "fevrier", "janvier", "fevrier"],
+    "ca": [4200, 4600, 2750, 2600],
+})
+multi = ventes.set_index(["ville", "mois"])
+print("Niveaux :", multi.index.nlevels)
+print(multi.to_string())
+print("Dakar :", multi.loc["Dakar"]["ca"].tolist())
+print("Aplatissement :", multi.reset_index().columns.tolist())
+```
+
+## Lecture et écriture CSV, y compris les formats francophones
+
+Le format CSV (valeurs séparées par des virgules) est le format d'échange le plus courant, mais sa simplicité apparente cache de nombreux pièges. La fonction `pd.read_csv` accepte une trentaine de paramètres dont les plus utilisés sont `sep` ou `delimiter`, `header`, `names`, `index_col`, `usecols`, `dtype`, `nrows`, `skiprows`, `na_values` et `encoding`.
+
+| Paramètre | Effet | Cas d'usage |
+| --- | --- | --- |
+| `sep` ou `delimiter` | Caractère séparateur de colonnes | `sep=';'` pour un export français |
+| `header`, `names` | Ligne d'en tête ou noms imposés | `header=None, names=['a', 'b']` |
+| `index_col` | Colonne promue en index | `index_col='id'` |
+| `usecols` | Sous ensemble de colonnes à charger | `usecols=['ville', 'ca']` |
+| `dtype` | Types imposés dès la lecture | `dtype={'code_postal': str}` |
+| `nrows`, `skiprows` | Limite ou saut de lignes | `nrows=1000`, `skiprows=3` |
+| `na_values` | Chaînes reconnues comme manquantes | `na_values=['N/A', 'inconnu']` |
+| `encoding`, `decimal` | Encodage et séparateur décimal | `encoding='utf-8', decimal=','` |
+
+Un export bureautique francophone utilise fréquemment le point virgule comme séparateur et la virgule comme séparateur décimal, par exemple `Dakar;4200,50;42`. Sans précision, Pandas cherche des virgules, ne trouve qu'une seule colonne et interprète `4200,50` comme du texte. La combinaison `sep=';'` et `decimal=','` résout ce cas en un seul appel. Pour les accents, `encoding='utf-8'` est le standard actuel ; les anciens exports Windows peuvent exiger `encoding='latin-1'`.
+
+Comme les blocs de code s'exécutent de façon autonome sans fichier externe, nous simulons la lecture avec `io.StringIO`, qui expose une chaîne de caractères avec la même interface qu'un fichier texte.
+
+```python title="lecture_csv.py"
+import io
+import pandas as pd
+
+csv_francais = "ville;ca;quantite\nDakar;4200,50;42\nThiès;2750,00;28\nSaint Louis;1300,75;15\n"
+df = pd.read_csv(
+    io.StringIO(csv_francais),
+    sep=";",
+    decimal=",",
+    dtype={"ville": "string"},
+    na_values=["N/A", "inconnu"],
+)
+print(df.to_string(index=False))
+print(df.dtypes.to_dict())
+
+tampon = io.StringIO()
+df.to_csv(tampon, index=False, sep=";", decimal=",")
+print("Export :", repr(tampon.getvalue().splitlines()[0]))
+```
+
+Le paramètre `dtype` mérite une attention spéciale : un code postal comme `01000` est lu comme l'entier `1000` si Pandas devine le type, ce qui détruit le zéro initial. Imposer `dtype={'code_postal': str}` dès la lecture évite cette perte irréversible. De même, `usecols` réduit l'empreinte mémoire sur les fichiers volumineux, et `nrows` permet de tester un parsing sur un échantillon avant de charger un fichier de plusieurs gigaoctets.
+
+## JSON, JSON Lines, Parquet et Excel
+
+Les API Web renvoient rarement un tableau plat. Elles produisent des objets JSON imbriqués, par exemple une liste de commandes contenant chacune un objet `client`. La fonction `pd.json_normalize` aplatit ces dictionnaires en colonnes pointées, comme `client.ville`, ce qui rend l'exploitation tabulaire immédiate.
+
+```python title="json_imbrique.py"
+import io
+import json
+import pandas as pd
+
+api = [
+    {"id": 1, "montant": 4200, "client": {"ville": "Dakar", "segment": "Pro"}},
+    {"id": 2, "montant": 2750, "client": {"ville": "Thiès", "segment": "Particulier"}},
+]
+plat = pd.json_normalize(api)
+print(plat.to_string(index=False))
+
+lignes = "\n".join(json.dumps(item) for item in api)
+df_jsonl = pd.read_json(io.StringIO(lignes), lines=True)
+print("JSON Lines :", df_jsonl.shape, df_jsonl.columns.tolist())
+
+tampon = io.StringIO()
+plat.to_json(tampon, orient="records", force_ascii=False)
+print("Export orient records :", tampon.getvalue()[:110])
+```
+
+Le format JSON Lines (`lines=True`) stocke un objet JSON valide par ligne : il est très utilisé pour les flux de logs et les grands jeux de données, car il permet de traiter les enregistrements les uns après les autres. Le paramètre `orient='records'` produit une liste d'objets dont les clés sont les noms de colonnes, forme la plus interoperable.
+
+Parquet est un format colonnaire : les valeurs d'une même colonne sont stockées contiguëment sur le disque, ce qui permet de ne lire que les colonnes nécessaires et de compresser efficacement. Il conserve les types Pandas, contrairement au CSV qui les devine à chaque lecture. Le moteur `pyarrow` est installé et utilisé automatiquement par `to_parquet` et `read_parquet`.
+
+```python title="parquet.py"
+import io
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": pd.Series(["Dakar", "Thiès", "Kaolack"], dtype="string"),
+    "date": pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-07"]),
+    "ca": [4200.50, 2750.00, 5100.25],
+})
+tampon = io.BytesIO()
+ventes.to_parquet(tampon, engine="pyarrow", index=False)
+tampon.seek(0)
+recharge = pd.read_parquet(tampon, engine="pyarrow")
+
+print("Types avant :", ventes.dtypes.astype(str).to_dict())
+print("Types après :", recharge.dtypes.astype(str).to_dict())
+print("Types identiques :", ventes.dtypes.equals(recharge.dtypes))
+print("Taille Parquet :", len(tampon.getvalue()), "octets")
+csv_bytes = ventes.to_csv(index=False).encode("utf-8")
+print("Taille CSV :", len(csv_bytes), "octets")
+```
+
+L'égalité des `dtypes` avant et après un aller retour Parquet est la propriété centrale de ce format : une colonne `string` reste une colonne `string`, une colonne `datetime64` reste une colonne `datetime64`. Pour un fichier de quelques mégaoctets, le gain de taille par rapport au CSV est net, et il s'accentue sur des données répétitives.
+
+Pour les classeurs Excel, `pd.read_excel` accepte `sheet_name` (nom ou indice de feuille, ou `None` pour toutes les feuilles) et `engine='openpyxl'` pour les fichiers `.xlsx`. L'écriture `df.to_excel('rapport.xlsx', sheet_name='Ventes', index=False, engine='openpyxl')` produit un classeur directement exploitable par un service comptable. openpyxl 3.1.5 étant présent, un aller retour en mémoire via `io.BytesIO` est parfaitement exécutable.
+
+```python title="excel.py"
+import io
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès"],
+    "ca": [4200.50, 2750.00],
+})
+tampon = io.BytesIO()
+with pd.ExcelWriter(tampon, engine="openpyxl") as writer:
+    ventes.to_excel(writer, sheet_name="Ventes", index=False)
+tampon.seek(0)
+lu = pd.read_excel(tampon, sheet_name="Ventes", engine="openpyxl")
+print("Feuille relue :", lu.shape, "colonnes :", lu.columns.tolist())
+print(lu.to_string(index=False))
+```
+
+Enfin, en environnement de production, il est courant de charger un CSV public directement depuis une URL avec `pd.read_csv('https://...')`. Le bloc ci dessous illustre l'appel réel et sa sortie attendue ; il n'est pas exécuté automatiquement afin de préserver l'autonomie hors réseau du cours.
+
+```python title="url_csv.py"
+import pandas as pd
+
+url = "https://raw.githubusercontent.com/mwaskom/seaborn-data/master/penguins.csv"
+pingouins = pd.read_csv(url, usecols=["species", "island", "bill_length_mm"])
+print("Dimensions :", pingouins.shape)
+print(pingouins.head(3).to_string(index=False))
+```
+```output
+Dimensions : (344, 3)
+  species     island  bill_length_mm
+0  Adelie  Torgersen            39.1
+1  Adelie  Torgersen            39.5
+2  Adelie  Torgersen            36.7
+```
+
+Le paramètre `usecols` est particulièrement pertinent sur une source distante : il limite le volume transféré avant même le parsing. En entreprise, on télécharge rarement une URL à chaque exécution de script ; on met en cache le fichier localement, on vérifie sa somme de contrôle et on journalise la date d'importation pour garantir la reproductibilité des rapports.
+
+## Pièges classiques et bonnes pratiques
+
+- **Confondre alias et copie** : `b = a` lie deux noms au même objet. Utilisez `a.copy()` avant toute modification isolée.
+- **Négliger le séparateur décimal francophone** : un export `;` avec des virgules décimales donne des colonnes texte si `decimal=','` est omis. Vérifiez toujours `dtypes` juste après la lecture.
+- **Laisser Pandas deviner les identifiants** : un code postal ou un numéro de téléphone lu en entier perd ses zéros initiaux. Imposez `dtype=str` sur ces colonnes.
+- **Supposer un index unique** : deux lignes peuvent partager la même étiquette, ce qui rend `loc` ambigu. Contrôlez `df.index.is_unique` après un import.
+- **Afficher une table entière** : sur un grand jeu de données, privilégiez `head()`, `shape` et `info()` pour éviter des sorties illisibles et coûteuses.
+
+<Callout type="warn">
+
+Une lecture CSV réussie ne garantit pas une lecture correcte. Un mauvais séparateur produit une table d'une seule colonne sans aucune erreur, et une virgule décimale non déclarée transforme silencieusement des montants en chaînes de caractères. Le réflexe professionnel consiste à confronter `shape`, `columns` et `dtypes` au cahier des charges de la source dès l'importation.
+
+</Callout>
+
+<Callout type="tip">
+
+Écrivez toujours vos lectures avec des paramètres explicites (`sep`, `encoding`, `dtype` des identifiants, `na_values`) plutôt que de compter sur l'inférence automatique. Un script reproductible doit produire exactement le même schéma dans six mois, même si la source change légèrement de format.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou attribut | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `pd.Series` | Créer une colonne étiquetée une dimension | `pd.Series([14, 16], name='note')` |
+| `pd.DataFrame` | Construire une table à deux dimensions | `pd.DataFrame({'ville': ['Dakar']})` |
+| `shape`, `dtypes`, `info()` | Inspecter structure, types et valeurs non nulles | `ventes.info()` |
+| `describe(include='all')` | Statistiques descriptives de toutes les colonnes | `ventes.describe(include='all')` |
+| `set_index`, `reset_index`, `reindex` | Piloter l'alignement des lignes | `ventes.set_index('ville')` |
+| `read_csv`, `to_csv` | Importer et exporter du texte séparé | `pd.read_csv(buf, sep=';', decimal=',')` |
+| `json_normalize`, `read_json` | Aplatir des réponses API et lire JSON Lines | `pd.json_normalize(api)` |
+| `to_parquet`, `read_parquet` | Échanger un format colonnaire typé | `df.to_parquet(buf, engine='pyarrow')` |
+
+Points essentiels à retenir :
+
+- Pandas ajoute des étiquettes et l'alignement automatique au dessus des tableaux NumPy, ce qui rend les données hétérogènes manipulables sans perte de lisibilité.
+- La `Series` et le `DataFrame` se caractérisent par leur `Index`, leurs `dtypes` et leur `name` ; `copy()` est le seul moyen fiable d'isoler une table.
+- Les paramètres de lecture (`sep`, `decimal`, `dtype`, `na_values`, `usecols`) déterminent la qualité de tout le pipeline en aval.
+- Parquet préserve les types et compresse mieux que le CSV ; JSON Lines et `json_normalize` couvrent les flux et les API imbriquées.
+
+Le livrable de ce chapitre est un **chargeur de fichiers tabulaires** capable d'importer un CSV francophone, un JSON d'API et un Parquet, puis de produire un rapport de schéma (`shape`, `columns`, `dtypes`, mémoire). À la fin de ce module, vous savez construire, inspecter et aligner des objets Pandas et sécuriser l'étape d'importation d'un projet data.
+
+## Exercices d'application
+
+<Exercise n="1" title="Créer et aligner deux séries de températures" level="Échauffement">
+
+Deux stations de mesure relèvent des températures à des heures légèrement différentes. Créez deux `Series` nommées `station_a` et `station_b` avec les données suivantes : A : `Dakar` 29,4, `Thiès` 31,2, `Saint Louis` 26,8 ; B : `Dakar` 30,1, `Saint Louis` 27,5, `Ziguinchor` 28,9. Calculez l'écart `station_b - station_a` et affichez les heures ou villes sans mesure commune. Affichez ensuite la somme des deux séries en traitant les absences comme zéro avec `.add(..., fill_value=0)`.
+
+</Exercise>
+
+<Solution>
+
+L'alignement sur les étiquettes produit `NaN` pour `Thiès` et `Ziguinchor` dans l'écart, car chaque ville n'est présente que dans une seule série. La méthode `.add(other, fill_value=0)` comble ces absences avant l'addition.
+
+```python title="exercice_1.py"
+import pandas as pd
+
+station_a = pd.Series({"Dakar": 29.4, "Thiès": 31.2, "Saint Louis": 26.8}, name="A")
+station_b = pd.Series({"Dakar": 30.1, "Saint Louis": 27.5, "Ziguinchor": 28.9}, name="B")
+
+ecart = station_b - station_a
+print("Écarts :")
+print(ecart.to_string())
+print("Sans mesure commune :", ecart[ecart.isna()].index.tolist())
+print("Somme avec remplissage :")
+print(station_a.add(station_b, fill_value=0).to_string())
+```
+
+</Solution>
+
+<Exercise n="2" title="Importer un CSV francophone et contrôler son schéma" level="Application">
+
+Une export bureautique contient les lignes suivantes, séparées par des points virgules avec des virgules décimales : `agence;montant;code_postal` puis `Dakar;1250,50;01000`, `Thiès;980,00;32000`, `Kaolack;2100,75;75001`. Chargez ce texte depuis `io.StringIO` en imposant le séparateur, le séparateur décimal et le type texte du code postal. Affichez le DataFrame, son `shape` et ses `dtypes`, puis vérifiez que le zéro initial de `01000` est conservé. Réexportez en CSV avec `sep=';'` et `decimal=','`.
+
+</Exercise>
+
+<Solution>
+
+Le point virgule est déclaré avec `sep=';'`, la virgule décimale avec `decimal=','`, et le code postal est forcé en `str` pour préserver les zéros initiaux. Le contrôle `dtypes` confirme que `montant` est bien numérique.
+
+```python title="exercice_2.py"
+import io
+import pandas as pd
+
+texte = (
+    "agence;montant;code_postal\n"
+    "Dakar;1250,50;01000\n"
+    "Thiès;980,00;32000\n"
+    "Kaolack;2100,75;75001\n"
+)
+df = pd.read_csv(
+    io.StringIO(texte),
+    sep=";",
+    decimal=",",
+    dtype={"code_postal": str},
+)
+print(df.to_string(index=False))
+print("Forme :", df.shape)
+print("Types :", df.dtypes.astype(str).to_dict())
+print("Code postal Dakar :", df.loc[0, "code_postal"])
+tampon = io.StringIO()
+df.to_csv(tampon, index=False, sep=";", decimal=",")
+print("Ligne d'en tête exportée :", tampon.getvalue().splitlines()[0])
+```
+
+</Solution>
+
+<Exercise n="3" title="Converter des données API en Parquet typé" level="Approfondissement">
+
+À partir d'une liste de trois dictionnaires imbriqués décrivant des commandes (champs `id`, `date` au format ISO, `montant`, et `client` contenant `ville` et `segment`), aplatissez la structure avec `pd.json_normalize`, convertissez la colonne de date en `datetime64` avec `pd.to_datetime`, imposez le type `string` aux colonnes de texte, puis effectuez un aller retour Parquet via `io.BytesIO`. Vérifiez et affichez l'égalité des `dtypes` avant et après, ainsi que la taille en octets du tampon Parquet.
+
+</Exercise>
+
+<Solution>
+
+`json_normalize` crée les colonnes `client.ville` et `client.segment`. La conversion explicite des dates et des chaînes avant l'écriture Parquet garantit que le schéma est identique après relecture, ce que confirme `dtypes.equals`.
+
+```python title="exercice_3.py"
+import io
+import pandas as pd
+
+commandes = [
+    {"id": 1, "date": "2026-01-05", "montant": 4200.50,
+     "client": {"ville": "Dakar", "segment": "Pro"}},
+    {"id": 2, "date": "2026-01-06", "montant": 2750.00,
+     "client": {"ville": "Thiès", "segment": "Particulier"}},
+    {"id": 3, "date": "2026-01-07", "montant": 5100.25,
+     "client": {"ville": "Kaolack", "segment": "Pro"}},
+]
+df = pd.json_normalize(commandes)
+df["date"] = pd.to_datetime(df["date"])
+for col in ["client.ville", "client.segment"]:
+    df[col] = df[col].astype("string")
+
+tampon = io.BytesIO()
+df.to_parquet(tampon, engine="pyarrow", index=False)
+tampon.seek(0)
+relu = pd.read_parquet(tampon, engine="pyarrow")
+
+print("Colonnes :", df.columns.tolist())
+print("Types conservés :", df.dtypes.equals(relu.dtypes))
+print("Taille Parquet :", len(tampon.getvalue()), "octets")
+print(relu.to_string(index=False))
+```
+</Solution>

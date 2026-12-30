@@ -30,8 +30,29 @@ L'élément `form` regroupe tous les champs de saisie d'un formulaire et défini
 
 ```html
 <form action="/inscription" method="post">
-  <!-- Champs du formulaire -->
+  <label for="nom">Nom complet</label>
+  <input id="nom" name="nom" autocomplete="name" required>
+
+  <label for="telephone">Téléphone au Sénégal</label>
+  <input id="telephone" name="telephone" type="tel" placeholder="+221 77 123 45 67">
+
+  <label for="ville">Ville</label>
+  <select id="ville" name="ville">
+    <option value="dakar">Dakar</option>
+    <option value="thies">Thiès</option>
+    <option value="saint-louis">Saint-Louis</option>
+  </select>
+
+  <button type="submit">Envoyer l'inscription</button>
 </form>
+```
+
+```output
+Aperçu navigateur
+Nom complet : champ obligatoire
+Téléphone : indicatif sénégalais +221
+Ville : Dakar, Thiès ou Saint-Louis
+Bouton : Envoyer l'inscription
 ```
 
 <Callout type="info">
@@ -687,93 +708,7 @@ Créez un formulaire d'inscription complet avec :
 Tous les champs doivent avoir un label associé. Les groupes doivent utiliser fieldset et legend.
 </Exercise>
 
-<Solution>
-```html
-<form action="/inscription" method="post">
-  <fieldset>
-    <legend>Civilité</legend>
-    <input type="radio" id="m" name="civilite" value="M." required>
-    <label for="m">M.</label>
-    
-    <input type="radio" id="mme" name="civilite" value="Mme">
-    <label for="mme">Mme</label>
-    
-    <input type="radio" id="np" name="civilite" value="np">
-    <label for="np">Non précisé</label>
-  </fieldset>
-  
-  <div>
-    <label for="nom">Nom</label>
-    <input type="text" id="nom" name="nom" minlength="2" required>
-  </div>
-  
-  <div>
-    <label for="prenom">Prénom</label>
-    <input type="text" id="prenom" name="prenom" minlength="2" required>
-  </div>
-  
-  <div>
-    <label for="email">E-mail</label>
-    <input type="email" id="email" name="email" required>
-  </div>
-  
-  <div>
-    <label for="password">Mot de passe</label>
-    <input type="password" id="password" name="password" minlength="8" required>
-  </div>
-  
-  <div>
-    <label for="password-confirm">Confirmer le mot de passe</label>
-    <input type="password" id="password-confirm" name="password-confirm" minlength="8" required>
-  </div>
-  
-  <div>
-    <label for="naissance">Date de naissance</label>
-    <input type="date" id="naissance" name="naissance">
-  </div>
-  
-  <div>
-    <label for="pays">Pays</label>
-    <select id="pays" name="pays">
-      <option value="">Sélectionnez</option>
-      <option value="fr">France</option>
-      <option value="be">Belgique</option>
-      <option value="ch">Suisse</option>
-      <option value="ca">Canada</option>
-      <option value="de">Allemagne</option>
-    </select>
-  </div>
-  
-  <fieldset>
-    <legend>Centres d'intérêt</legend>
-    <input type="checkbox" id="dev" name="interets" value="dev">
-    <label for="dev">Développement</label>
-    
-    <input type="checkbox" id="design" name="interets" value="design">
-    <label for="design">Design</label>
-    
-    <input type="checkbox" id="data" name="interets" value="data">
-    <label for="data">Data</label>
-    
-    <input type="checkbox" id="devops" name="interets" value="devops">
-    <label for="devops">DevOps</label>
-  </fieldset>
-  
-  <div>
-    <input type="checkbox" id="newsletter" name="newsletter">
-    <label for="newsletter">Recevoir la newsletter</label>
-  </div>
-  
-  <div>
-    <input type="checkbox" id="cgu" name="cgu" required>
-    <label for="cgu">J'accepte les conditions générales</label>
-  </div>
-  
-  <button type="submit">S'inscrire</button>
-  <button type="reset">Réinitialiser</button>
-</form>
-```
-</Solution>
+
 
 ## Livrable
 
@@ -818,3 +753,9 @@ Créez un formulaire d'inscription complet et accessible. Le formulaire doit inc
 - [WebAIM - Créer des formulaires accessibles](https://webaim.org/techniques/forms/) : Guide spécifique à l'accessibilité des formulaires.
 - [W3C HTML5 Forms](https://www.w3.org/TR/html5/forms.html) : Spécification officielle des formulaires HTML5.
 - [UX Collective - Design de formulaires](https://uxdesign.cc/designing-better-forms-20d8b0b6e0c9) : Article sur les bonnes pratiques UX pour les formulaires.
+
+## Tester un formulaire sous Windows
+
+Ouvrez `index.html` dans Edge ou Chrome. Essayez chaque champ vide, une adresse electronique invalide et une valeur valide. La validation native doit afficher un message pres du champ; elle ne remplace jamais la validation cote serveur.
+
+Dans VS Code, utilisez **Terminal > Nouveau terminal** pour confirmer que vous modifiez le bon fichier. Dans le navigateur, `F12` ouvre les panneaux **Elements** et **Console**; le panneau Console montre les erreurs JavaScript, tandis que le panneau Elements permet de verifier les attributs `required`, `type` et les associations `label` et `id`.

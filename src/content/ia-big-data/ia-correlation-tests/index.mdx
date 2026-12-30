@@ -1,0 +1,419 @@
+# Corrélation, covariance et tests d'hypothèses
+
+## Objectifs pédagogiques
+
+- Calculer une covariance et un coefficient de corrélation de Pearson à la main puis avec NumPy et SciPy, et interpréter le signe et l'intensité du lien.
+- Expliquer pourquoi une corrélation n'établit jamais une causalité et détecter une dépendance non linéaire invisible à Pearson.
+- Comparer les corrélations de Pearson, Spearman et Kendall et choisir la mesure adaptée à la forme des données et aux valeurs aberrantes.
+- Reproduire le paradoxe de Simpson sur des données agrégées et comprendre comment la comparaison de groupes de tailles inégales inverse une tendance.
+- Formuler hypothèse nulle, hypothèse alternative, risque alpha, puissance et p value sans mythe, et distinguer significativité statistique et taille d'effet.
+- Construire un intervalle de confiance et appliquer les tests t de Student, ANOVA, khi carré d'indépendance et Shapiro avec une méthode de décision rigoureuse.
+
+## Prérequis
+
+Ce chapitre s'appuie sur « Probabilités et lois de probabilité pour la data » et « Statistiques descriptives et indicateurs de dispersion », ainsi que sur les DataFrames Pandas et les graphiques Matplotlib et Seaborn. La compréhension de la loi normale, de la loi t de Student, des quantiles et des simulations NumPy est indispensable pour interpréter correctement les p values et les intervalles de confiance.
+
+## Covariance et coefficient de corrélation de Pearson
+
+La **covariance** mesure la manière dont deux variables varient ensemble. Elle est définie comme l'espérance du produit de l'écart de `X` à sa moyenne par l'écart de `Y` à sa moyenne. Sur un échantillon, on estime cette quantité en divisant la somme des produits des écarts par `n moins 1`, exactement comme pour la variance : `np.cov(x, y, ddof=1)[0, 1]`. Une covariance positive indique que les grandes valeurs de `X` accompagnent plutôt les grandes valeurs de `Y`, une covariance négative l'inverse, et une covariance proche de zéro l'absence de lien linéaire. Son unité est le produit des unités des deux variables (par exemple minutes multipliées par euros), ce qui rend sa magnitude impossible à comparer d'un couple de variables à un autre.
+
+Le **coefficient de corrélation linéaire de Pearson** normalise la covariance par les écarts types : `r = cov(X, Y) / (sigma_X * sigma_Y)`. Cette normalisation rend `r` sans unité et borné entre moins 1 et plus 1, et le rend **invariant par changement d'échelle** : convertir des minutes en secondes ou multiplier un prix par 100 ne modifie pas `r`. Une valeur de plus 1 correspond à une relation linéaire croissante parfaite, moins 1 à une relation linéaire décroissante parfaite. À titre indicatif, et toujours selon le domaine, une valeur absolue autour de 0,1 suggère un lien faible, 0,3 une liaison modérée, de 0,5 à 0,7 une liaison forte et au-delà de 0,8 une liaison très forte ; ces repères ne sont pas des dogmes.
+
+Calculons `r` à la main sur cinq points, puis vérifions le résultat avec `scipy.stats.pearsonr`, qui retourne un objet itérable déballable en `(statistic, pvalue)`, et avec `np.cov` sur une matrice de données où les colonnes sont les variables (`rowvar=False`).
+
+```python title="covariance_pearson.py"
+import numpy as np
+import pandas as pd
+from scipy.stats import pearsonr
+
+x = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+y = np.array([2.0, 3.5, 4.1, 6.2, 7.0])
+cov_manuelle = np.sum((x - x.mean()) * (y - y.mean())) / (x.size - 1)
+r_manuel = cov_manuelle / (x.std(ddof=1) * y.std(ddof=1))
+r_scipy, p_scipy = pearsonr(x, y)
+
+df = pd.DataFrame({"x": x, "y": y})
+matrice_cov = np.cov(df.to_numpy(), rowvar=False)
+print(f"Covariance manuelle : {cov_manuelle:.4f}, NumPy : {matrice_cov[0, 1]:.4f}")
+print(f"Pearson manuel : {r_manuel:.4f}, SciPy : {r_scipy:.4f}, p value : {p_scipy:.4f}")
+print("Matrice de covariance :")
+print(np.round(matrice_cov, 3))
+```
+
+Le paramètre `rowvar=False` est le piège classique de `np.cov` : par défaut `rowvar=True` considère que chaque **ligne** est une variable, ce qui produit une matrice de taille 5 par 5 au lieu de la matrice 2 par 2 attendue pour deux colonnes.
+
+## Limites de Pearson : causalité, non linéarité et robustesse
+
+Trois mécanismes produisent une corrélation sans lien de cause directe :
+
+| Mécanisme | Exemple | Explication |
+| --- | --- | --- |
+| Variable de confusion | Crèmes glacées et noyades | La température élevée augmente simultanément les deux |
+| Causalité inverse | Stress et insomnie | L'insomnie peut aggraver le stress autant que l'inverse |
+| Coïncidence temporelle | Nombre de stages et prix du café | Deux séries croissantes sur la même période |
+
+Une corrélation de Pearson nulle ne signifie pas absence de relation : elle ne détecte que les relations **linéaires**. Si `Y` vaut `X au carré` avec `X` symétriquement réparti entre moins 1 et plus 1, la relation est parfaitement déterministe mais la symétrie compense les produits des écarts, et `r` est proche de 0. La **corrélation de Spearman** (`scipy.stats.spearmanr`) calcule la corrélation de Pearson sur les **rangs** des observations : elle capte toute relation monotone, même non linéaire, et résiste mieux aux valeurs aberrantes. La **corrélation de Kendall** (`kendalltau`, coefficient tau b) repose sur le nombre de paires concordantes ou discordantes ; elle est plus robuste encore mais plus lente sur de grands effectifs.
+
+| Mesure | Ce qu'elle capte | Robustesse aux aberrants | Quand l'utiliser |
+| --- | --- | --- | --- |
+| Pearson | Lien linéaire | Faible | Relation linéaire, distributions proches de la normale |
+| Spearman | Lien monotone | Bonne | Relation courbe, rangs, ordinaux, aberrants modérés |
+| Kendall | Concordance des rangs | Très bonne | Petits échantillons, rangs avec很多 ex aequo |
+
+```python title="pearson_spearman.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import pearsonr, spearmanr, kendalltau
+
+rng = np.random.default_rng(42)
+x = np.linspace(-1, 1, 200)
+y_carre = x ** 2
+x_exp = np.linspace(0, 3, 200)
+y_exp = np.exp(x_exp) + rng.normal(0, 1.5, 200)
+y_out = 0.8 * x_exp + rng.normal(0, 0.5, 200)
+y_out[10] = 60
+
+print(f"X au carré : Pearson {pearsonr(x, y_carre)[0]:.3f}, "
+      f"Spearman {spearmanr(x, y_carre).statistic:.3f}")
+print(f"Exponentiel : Pearson {pearsonr(x_exp, y_exp)[0]:.3f}, "
+      f"Spearman {spearmanr(x_exp, y_exp).statistic:.3f}")
+print(f"Avec aberrant : Pearson {pearsonr(x_exp, y_out)[0]:.3f}, "
+      f"Spearman {spearmanr(x_exp, y_out).statistic:.3f}, "
+      f"Kendall {kendalltau(x_exp, y_out).statistic:.3f}")
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+axes[0].scatter(x, y_carre, color='#6439ff', alpha=0.8, s=18)
+axes[0].set_title("Dépendance parfaite mais Pearson proche de zéro")
+axes[0].set_xlabel("X")
+axes[0].set_ylabel("X au carré")
+axes[1].scatter(x_exp[:-1], y_out[:-1], color='#4f75ff', alpha=0.7, s=18,
+                label="Observations")
+axes[1].scatter(x_exp[10], y_out[10], color='#00ccdd', s=70, label="Aberrant")
+axes[1].set_title("Une valeur aberrante attire la droite de Pearson")
+axes[1].set_xlabel("X")
+axes[1].set_ylabel("Y")
+axes[1].legend()
+plt.tight_layout()
+plt.show()
+```
+
+Le premier panneau montre une parabole parfaitement déterministe que Pearson ne voit pas, alors que Spearman lui aussi reste proche de zéro car la relation n'est pas monotone sur l'intervalle symétrique. Le second panneau montre qu'un seul point éloigné peut fortement modifier `r` tandis que Spearman et Kendall restent stables.
+
+## Paradoxe de Simpson
+
+Le **paradoxe de Simpson** survient lorsqu'une tendance observée dans chaque sous groupe disparaît ou s'inverse lorsque les groupes sont fusionnés. Il découle d'un déséquilibre de tailles et de niveaux de base entre les groupes.Dans l'exemple suivant, deux traitements sont comparés dans deux hôpitaux : le traitement A obtient un meilleur taux de réussite que le traitement B dans **chaque** hôpital, mais son taux global est inférieur parce qu'il a été administré beaucoup plus souvent dans l'hôpital au faible taux de base.
+
+```python title="paradoxe_simpson.py"
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+effectifs = {
+    ("Nord", "A"): (40, 36), ("Nord", "B"): (360, 306),
+    ("Sud", "A"): (760, 304), ("Sud", "B"): (840, 294),
+}
+rng = np.random.default_rng(42)
+lignes = []
+for (hopital, traitement), (total, reussites) in effectifs.items():
+    echecs = total - reussites
+    reuss = np.ones(reussites, dtype=int)
+    echec = np.zeros(echecs, dtype=int)
+    lignes.append(pd.DataFrame({
+        "hopital": hopital, "traitement": traitement,
+        "reussite": np.concatenate([reuss, echec]),
+        "x": (traitement == "A").astype(float) + rng.normal(0, 0.04, total),
+        "y": np.concatenate([reuss, echec]) + rng.normal(0, 0.04, total),
+    }))
+df = pd.concat(lignes, ignore_index=True)
+par_groupe = df.groupby(["hopital", "traitement"], observed=True)["reussite"].mean().unstack()
+par_traitement = df.groupby("traitement", observed=True)["reussite"].mean()
+
+print("Taux de réussite par hôpital et traitement :")
+print((par_groupe * 100).round(1).to_string())
+print("Taux global :")
+print((par_traitement * 100).round(1).to_string())
+pente, ordonnee = np.polyfit((df["traitement"] == "A").astype(float),
+                             df["reussite"], 1)
+print(f"Pente globale : {pente:+.3f}")
+
+colors = {"Nord": '#6439ff', "Sud": '#00ccdd'}
+fig, ax = plt.subplots(figsize=(8, 4.5))
+for hopital, couleur in colors.items():
+    sous = df[df["hopital"] == hopital]
+    ax.scatter(sous["x"], sous["y"], s=8, alpha=0.25,
+               color=couleur, label=hopital)
+grille = np.array([0, 1])
+ax.plot(grille, pente * grille + ordonnee, color='#111111',
+        linewidth=2.5, linestyle='--', label="Tendance globale")
+ax.set_title("Paradoxe de Simpson : inversion après agrégation")
+ax.set_xlabel("Traitement, 0 pour B et 1 pour A")
+ax.set_ylabel("Réussite, 0 ou 1")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+Le traitement A gagne dans l'hôpital Nord (90 % contre 85 %) et dans l'hôpital Sud (40 % contre 35 %), mais perd en agrégé (42,5 % contre 50 %) : la variable `hopital` est une variable de confusion qu'il faut stratifier avant toute conclusion.
+
+## Cadre des tests d'hypothèses et p value
+
+Un test statistique confronte deux affirmations : l'**hypothèse nulle** `H0`, qui postule l'absence d'effet ou de différence, et l'**hypothèse alternative** `H1`, qui affirme l'existence d'un effet. Le **risque de première espèce** `alpha`, fixé le plus souvent à 0,05 avant d'examiner les données, est la probabilité de rejeter `H0` alors qu'elle est vraie. Le **risque de deuxième espèce** `beta` est la probabilité de ne pas rejeter `H0` alors qu'elle est fausse ; la **puissance** `1 moins beta` est la capacité du test à détecter un effet réel.
+
+La **p value** est la probabilité, sous l'hypothèse nulle, d'observer une statistique de test au moins aussi extrême que celle effectivement calculée. Ce n'est **ni** la probabilité que `H0` soit vraie, **ni** la probabilité de se tromper en la rejetant. Si la p value est inférieure à `alpha`, on rejette `H0` ; sinon on ne la rejette pas, ce qui ne prouve pas qu'elle est vraie. Avec un effectif immense, un écart minuscule et sans intérêt métier devient statistiquement significatif : la significativité statistique ne doit jamais être confondue avec l'**importance pratique**, mesurée par la taille d'effet et son intervalle de confiance.
+
+```python title="significativite_effet.py"
+import numpy as np
+from scipy.stats import ttest_ind
+
+rng = np.random.default_rng(42)
+n = 1_000_000
+reference = rng.normal(100.0, 0.1, n)
+variante = rng.normal(100.01, 0.1, n)
+resultat = ttest_ind(variante, reference, equal_var=False)
+ecart = variante.mean() - reference.mean()
+taille_effet = ecart / np.sqrt((variante.var(ddof=1) + reference.var(ddof=1)) / 2)
+print(f"Écart observé : {ecart:.5f}")
+print(f"Statistique t : {resultat.statistic:.2f}, p value : {resultat.pvalue:.3e}")
+print(f"Taille d'effet standardisée : {taille_effet:.3f}")
+print("Un écart de 0,01 est détecté, mais sa taille d'effet reste très faible.")
+```
+
+La p value quasi nulle traduit uniquement la précision énorme apportée par un million de mesures, pas l'importance d'un écart de 0,01 sur une mesure de moyenne 100.
+
+## Intervalles de confiance
+
+Un **intervalle de confiance à 95 %** pour une moyennePopulation inconnue est une plage construite à partir de l'échantillon telle que, si l'on répétait indéfiniment la procédure de prélèvement, environ 95 % des intervalles obtenus contiendraient la vraie moyenne. Pour un échantillon de taille `n` de moyenne `moyenne` et d'erreur standard `sem` égale à l'écart type corrigé divisé par la racine de `n`, on utilise `scipy.stats.t.interval(confidence=0.95, df=n-1, loc=moyenne, scale=sem)`. La loi t tient compte de l'estimation de l'écart type sur un échantillon fini.
+
+La simulation suivante prélève 100 échantillons de 40 observations dans une loi normale de moyenne 50 et d'écart type 12, construit les 100 intervalles et les colore en bleu lorsqu'ils contiennent la vraie moyenne, en rouge sinon.
+
+```python title="intervalles_confiance.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import t
+
+rng = np.random.default_rng(42)
+mu, sigma, n, nb = 50.0, 12.0, 40, 100
+echantillons = rng.normal(mu, sigma, size=(nb, n))
+moyennes = echantillons.mean(axis=1)
+sem = echantillons.std(axis=1, ddof=1) / np.sqrt(n)
+bornes = t.interval(confidence=0.95, df=n - 1, loc=moyennes, scale=sem)
+couvre = (bornes[0] <= mu) & (mu <= bornes[1])
+print(f"Intervalles contenant la vraie moyenne : {couvre.sum()} sur {nb}")
+print(f"Premier intervalle : [{bornes[0][0]:.2f}, {bornes[1][0]:.2f}], "
+      f"largeur {bornes[1][0] - bornes[0][0]:.2f}")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+for i in range(nb):
+    couleur = '#4f75ff' if couvre[i] else '#e64980'
+    ax.plot([bornes[0][i], bornes[1][i]], [i, i], color=couleur, linewidth=1.4)
+ax.axvline(mu, color='#111111', linestyle='--', linewidth=2, label="Vraie moyenne")
+ax.set_title("100 intervalles de confiance à 95 % sur une moyenne")
+ax.set_xlabel("Valeur de la moyenne populationnelle")
+ax.set_ylabel("Numéro de l'échantillon")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+Environ 95 des 100 segments bleus traversent la ligne verticale : la répétition donne sens au niveau de confiance, qui ne s'applique pas à la vérité d'un intervalle isolé.
+
+## Tests statistiques avec SciPy
+
+| Test | Fonction SciPy | Question traitée | Condition principale |
+| --- | --- | --- | --- |
+| t sur un échantillon | `ttest_1samp` | La moyenne diffère t elle d'une référence ? | Normalité ou effectif suffisant |
+| t indépendant de Welch | `ttest_ind(..., equal_var=False)` | Deux groupes indépendants ont ils la même moyenne ? | Indépendance des observations |
+| t apparié | `ttest_rel` | Une même population a t elle changé entre deux mesures ? | Appariement des mesures |
+| ANOVA à un facteur | `f_oneway` | Trois moyennes ou plus diffèrent elles ? | Normalité et variances comparables |
+| Khi carré d'indépendance | `chi2_contingency` | Deux variables catégorielles sont elles liées ? | Effectifs attendus suffisants |
+| Normalité de Shapiro | `shapiro` | L'échantillon est il compatible avec une normale ? | `n` inférieur ou égal à 5000 |
+
+Le test de **Welch** (`equal_var=False`) est préférable au test t à variances égales dès que les dispersions des deux groupes diffèrent, ce qui est fréquent en A B testing. Pour comparer plusieurs groupes deux à deux après une ANOVA significative, la correction de **Bonferroni** réduit le seuil à `alpha` divisé par le nombre `m` de comparaisons afin de maîtriser le risque global de première espèce. Le test du khi carré compare les effectifs observés d'un tableau de contingence aux effectifs attendus sous indépendance. Le test de Shapiro Wilk doit être interprété avec prudence : sur très petits échantillons il manque de puissance, et sur très grands échantillons il rejette des écarts insignifiants.
+
+```python title="tests_scipy.py"
+import numpy as np
+import pandas as pd
+from scipy.stats import ttest_1samp, ttest_ind, ttest_rel, f_oneway, chi2_contingency, shapiro
+
+rng = np.random.default_rng(42)
+delais = rng.normal(31, 5, 50)
+conv_a = rng.binomial(1, 0.12, 2000)
+conv_b = rng.binomial(1, 0.145, 2000)
+avant = rng.normal(62, 9, 60)
+apres = avant + rng.normal(3.5, 6, 60)
+groupes = [rng.normal(20, 4, 50), rng.normal(22, 4, 50), rng.normal(27, 4, 50)]
+
+print(f"t 1 échantillon : p {ttest_1samp(delais, 30).pvalue:.4f}")
+print(f"t Welch A B : p {ttest_ind(conv_b, conv_a, equal_var=False).pvalue:.4f}")
+print(f"t apparié avant après : p {ttest_rel(apres, avant).pvalue:.4f}")
+print(f"ANOVA 3 groupes : p {f_oneway(*groupes).pvalue:.4e}")
+print(f"Bonferroni pour 3 comparaisons : alpha = {0.05 / 3:.4f}")
+
+tableau = np.array([[120, 85, 95], [70, 130, 100]])
+chi2, p_chi2, ddl, attendus = chi2_contingency(tableau)
+print(f"Khi carré : chi2 {chi2:.2f}, ddl {ddl}, p {p_chi2:.4e}")
+print("Effectifs attendus :")
+print(np.round(attendus, 1).to_string())
+print(f"Shapiro sur 200 normales : p {shapiro(rng.normal(0, 1, 200)).pvalue:.4f}")
+print(f"Shapiro sur 200 exponentielles : p {shapiro(rng.exponential(1, 200)).pvalue:.4e}")
+```
+
+Le tableau observé et le tableau des effectifs attendus se lisent ensemble : un écart marqué entre les deux dans une cellule contribue fortement au statistique du khi carré. Un p value de Shapiro élevé ne **prouve** pas la normalité, il indique seulement que l'hypothèse de normalité n'est pas rejetée.
+
+## Méthode de décision pas à pas
+
+- Formuler `H0`, `H1` et fixer `alpha` **avant** de regarder les données, pour éviter le choix opportuniste du seuil.
+- Vérifier les conditions d'application : indépendance, normalité ou effectif suffisant, homogénéité des variances, effectifs attendus du tableau de contingence.
+- Calculer la statistique de test et la p value sur les données réelles.
+- Comparer la p value à `alpha` et décider du rejet ou du non rejet de `H0`, sans jamais affirmer que `H0` est vraie.
+- Conclure en langage métier en reporting la taille d'effet et l'intervalle de confiance, pas uniquement le verdict significatif ou non.
+
+## Pièges classiques et bonnes pratiques
+
+- Interpréter une corrélation comme une causalité sans exclure une variable de confusion, une causalité inverse ou une coïncidence.
+- Utiliser Pearson sur une relation courbe ou contenant des valeurs aberrantes : Spearman ou Kendall sont alors plus fiables.
+- Agréger des groupes de tailles très différentes sans stratification, ce qui peut inverser totalement une conclusion : le paradoxe de Simpson.
+- Définir la p value comme la probabilité que `H0` soit vraie ; c'est la probabilité d'observer une statistique aussi extrême sous `H0`.
+- Conclure à un effet important parce que la p value est minuscule : avec un million d'observations, un écart dérisque devient significatif.
+- Multiplier les tests sans corriger `alpha` : la probabilité d'obtenir au moins un faux positif augmente rapidement avec le nombre de comparaisons.
+
+<Callout type="warn">
+Un test non significatif n'est pas une preuve d'absence d'effet : il peut simplement manquer de puissance, notamment sur petit échantillon. Renseignez toujours l'intervalle de confiance pour distinguer « effet absent » de « effet non détecté ».
+</Callout>
+
+<Callout type="tip">
+Avant tout test de différence de moyennes, affichez les distributions par groupe et stratifiez par les variables de confusion connues. Un graphique bien choisi révèle souvent le paradoxe de Simpson avant que le test global ne le masque.
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou notion | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `np.cov` | Matrice de covariance | `np.cov(df.to_numpy(), rowvar=False)` |
+| `pearsonr` | Corrélation linéaire et p value | `r, p = pearsonr(x, y)` |
+| `spearmanr` | Corrélation des rangs | `spearmanr(x, y).statistic` |
+| `kendalltau` | Concordance des rangs | `kendalltau(x, y).statistic` |
+| `np.polyfit` | Droite de tendance globale | `np.polyfit(x, y, 1)` |
+| `t.interval` | Intervalle de confiance d'une moyenne | `t.interval(0.95, df=n-1, loc=m, scale=sem)` |
+| `ttest_1samp` | Comparaison à une référence | `ttest_1samp(x, 30)` |
+| `ttest_ind` | Comparaison de deux groupes | `ttest_ind(a, b, equal_var=False)` |
+| `ttest_rel` | Comparaison appariée | `ttest_rel(apres, avant)` |
+| `f_oneway` | Comparaison de trois moyennes ou plus | `f_oneway(g1, g2, g3)` |
+| `chi2_contingency` | Indépendance de deux catégorielles | `chi2_contingency(tableau)` |
+| `shapiro` | Aperçu de normalité | `shapiro(echantillon)` |
+
+Points essentiels à retenir :
+
+- La covariance dépend des unités ; le coefficient de Pearson la normalise mais ne détecte que les liens linéaires.
+- Corrélation ne vaut jamais causalité, et un coefficient nul n'exclut pas une dépendance non linéaire.
+- Le paradoxe de Simpson impose de stratifier par les variables de confusion avant d'agréger des groupes hétérogènes.
+- La p value mesure une extrémité sous `H0`, pas la probabilité de `H0` ; significativité statistique et importance pratique sont deux jugements distincts.
+
+Le livrable de ce chapitre est un **Rapport de tests statistiques**. À l'issue de ce module, vous savez quantifier une association, choisir la bonne corrélation, construire un intervalle de confiance, appliquer les tests courants et rédiger une conclusion défendable en langage métier.
+
+## Exercices d'application
+
+<Exercise n="1" title="Choisir la bonne corrélation" level="Échauffement">
+
+Générez 300 valeurs de `X` uniformes entre 0 et 4 et trois variables `Y1 = 2 * X + bruit`, `Y2 = exp(X / 2) + bruit`, `Y3 = 2 * X + bruit` avec une valeur aberrante de 200 injectée dans `Y3`. Calculez pour chaque couple les corrélations de Pearson, Spearman et Kendall, puis commentez les écarts.
+
+</Exercise>
+
+<Solution>
+
+Sur une relation linéaire sans aberrant, Pearson et Spearman concordent. Sur une relation exponentielle monotone, Spearman dépasse Pearson car le lien n'est pas linéaire. Enfin, l'aberrant perturbe fortement Pearson alors que Spearman et Kendall, fondés sur les rangs, restent proches de leur valeur initiale.
+
+```python title="correction_1.py"
+import numpy as np
+from scipy.stats import pearsonr, spearmanr, kendalltau
+
+rng = np.random.default_rng(42)
+x = rng.uniform(0, 4, 300)
+bruit = rng.normal(0, 0.6, 300)
+y1 = 2 * x + bruit
+y2 = np.exp(x / 2) + bruit
+y3 = 2 * x + bruit
+y3[15] = 200
+
+for nom, y in [("Linéaire", y1), ("Exponentielle", y2), ("Avec aberrant", y3)]:
+    print(f"{nom} : Pearson {pearsonr(x, y)[0]:.3f}, "
+          f"Spearman {spearmanr(x, y).statistic:.3f}, "
+          f"Kendall {kendalltau(x, y).statistic:.3f}")
+```
+
+Le cas exponentiel confirme que Pearson sous estime les relations monotones courbes, et le cas avec aberrant illustre la robustesse des méthodes de rangs.
+</Solution>
+
+<Exercise n="2" title="Décision A B et taille d'effet" level="Application">
+
+Deux variantes de page d'accueil sont testées sur 3000 visiteurs chacune, avec des taux de conversion de 8 % pour la variante A et de 9,6 % pour la variante B. Simulez les conversions binaires, appliquez un test t indépendant de Welch, calculez l'écart absolu, l'écart relatif en pourcentage et la taille d'effet standardisée, puis rédigez une conclusion qui distingue significativité et impact métier.
+
+</Exercise>
+
+<Solution>
+
+Le test de Welch ne suppose pas l'égalité des variances et convient aux variables binaires sur grands effectifs. Le verdict statistique est complété par l'écart relatif et la taille d'effet, qui permettent au décideur d'apprécier la valeur réelle de la variante B.
+
+```python title="correction_2.py"
+import numpy as np
+from scipy.stats import ttest_ind
+
+rng = np.random.default_rng(42)
+a = rng.binomial(1, 0.08, 3000)
+b = rng.binomial(1, 0.096, 3000)
+resultat = ttest_ind(b, a, equal_var=False)
+ecart = b.mean() - a.mean()
+relatif = ecart / a.mean() * 100
+pooled = np.sqrt((a.var(ddof=1) + b.var(ddof=1)) / 2)
+
+print(f"Taux A {a.mean() * 100:.2f} %, taux B {b.mean() * 100:.2f} %")
+print(f"Écart absolu {ecart * 100:.2f} points, relatif {relatif:.1f} %")
+print(f"t {resultat.statistic:.2f}, p value {resultat.pvalue:.4f}")
+print(f"Taille d'effet : {ecart / pooled:.3f}")
+print("Décision : différence statistiquement détectable, effetstandardisé modeste.")
+```
+
+Le gain relatif d'environ 20 % paraît attractif, mais la taille d'effet standardisée reste faible : la décision de déploiement doit intégrer le coût de la changement et la marge métier, pas seulement la p value.
+</Solution>
+
+<Exercise n="3" title="Audit complet d'un échantillon et régression globale" level="Approfondissement">
+
+Un service mesure le temps de réponse de deux centres sur 400 appels chacun. Le centre Nord traite 80 % des appels rapides avec une moyenne de 12 minutes et le centre Sud traite 80 % des appels lents avec une moyenne de 28 minutes, chaque centre étant plus rapide que l'autre sur son propre type d'appel. Construisez le DataFrame, vérifiez le paradoxe par `groupby`, calculez un intervalle de confiance à 95 % de la moyenne globale avec `t.interval`, puis testez la différence entre les deux centres avec un test t de Welch et commentez l'inversion.
+
+</Exercise>
+
+<Solution>
+
+On stratifie par le type d'appel avant toute comparaison : chaque centre est plus rapide dans les deux strates, mais la répartition inégale des appels rapides et lents inverse la moyenne agrégée. L'intervalle de confiance et le test de Welch portent sur la donnée agrégée et illustrent le risque de conclure sans stratification.
+
+```python title="correction_3.py"
+import numpy as np
+import pandas as pd
+from scipy.stats import t, ttest_ind
+
+rng = np.random.default_rng(42)
+n = 400
+df = pd.DataFrame({
+    "centre": ["Nord"] * n + ["Sud"] * n,
+    "type_appel": ["rapide"] * int(0.8 * n) + ["lent"] * int(0.2 * n)
+                  + ["rapide"] * int(0.2 * n) + ["lent"] * int(0.8 * n),
+})
+moyennes = {"rapide": 12.0, "lent": 28.0}
+df["duree"] = df["type_appel"].map(moyennes) + rng.normal(0, 2.5, 2 * n)
+
+print("Moyennes par strate et centre :")
+print(df.groupby(["type_appel", "centre"], observed=True)["duree"].mean().round(2).to_string())
+print("Moyennes agrégées par centre :")
+print(df.groupby("centre", observed=True)["duree"].mean().round(2).to_string())
+
+nord = df.loc[df["centre"] == "Nord", "duree"].to_numpy()
+sud = df.loc[df["centre"] == "Sud", "duree"].to_numpy()
+sem = nord.std(ddof=1) / np.sqrt(nord.size)
+ic = t.interval(0.95, df=nord.size - 1, loc=nord.mean(), scale=sem)
+res = ttest_ind(sud, nord, equal_var=False)
+print(f"IC 95 % du centre Nord : [{ic[0]:.2f}, {ic[1]:.2f}]")
+print(f"Welch Nord contre Sud : t {res.statistic:.2f}, p {res.pvalue:.4e}")
+```
+
+Le centre Nord paraît plus lent en moyenne agrégée alors qu'il est plus rapide sur les appels rapides comme sur les appels lents : le type d'appel est la variable de confusion qui doit être incluse dans l'analyse.
+</Solution>

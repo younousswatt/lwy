@@ -1,0 +1,451 @@
+# Validation croisée et recherche d'hyperparamètres
+
+## Objectifs pédagogiques
+
+- Diagnostiquer l'instabilité d'un unique découpage entraînement test et expliquer le rôle d'un ensemble de test scellé.
+- Décrire le mécanisme de la validation croisée à K plis et interpréter moyenne et écart type des scores.
+- Choisir la bonne stratégie de plis selon la nature des données : stratification, groupes corrélés, séries temporelles.
+- Utiliser `cross_validate` pour suivre plusieurs métriques et les temps d'ajustement et de prédiction.
+- Démontrer la fuite de données causée par un prétraitement appliqué hors `Pipeline` avant la validation croisée.
+- Configurer `GridSearchCV` et `RandomizedSearchCV` avec des grilles conditionnelles et des distributions continues.
+- Appliquer le protocole d'or : régler les hyperparamètres sur l'entraînement uniquement, puis évaluer le test une seule fois.
+
+## Prérequis
+
+Ce chapitre suppose une maîtrise de Python, NumPy, Pandas et scikit learn, en particulier les estimateurs, les transformers et l'objet `Pipeline` étudiés dans les chapitres précédents. Les notions de biais, de variance, de surapprentissage et de métriques de classification (précision, rappel, F1, aire sous la courbe) sont mobilisées. Le chapitre sur les K plus proches voisins et la classification bayésienne a déjà introduit `cross_val_score`, dont nous approfondissons ici les fondements et les pièges.
+
+## Pourquoi un seul découpage ne suffit pas
+
+Le réflexe initial consiste à appeler `train_test_split` puis à entraîner et évaluer un modèle une seule fois. Sur un petit jeu, cette estimation est très instable : changer la graine de sélection modifie quels points se retrouvent dans l'ensemble de test, donc le score varie parfois deplus de dix points. L'expérience suivante répète 20 découpages stratifiés sur les 150 fleurs d'`load_iris` avec un classifieur des K plus proches voisins.
+
+```python title="instabilite_split.py"
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.metrics import accuracy_score
+
+X, y = load_iris(return_X_y=True)
+scores = []
+for graine in range(20):
+    X_tr, X_te, y_tr, y_te = train_test_split(
+        X, y, test_size=0.25, stratify=y, random_state=graine
+    )
+    modele = KNeighborsClassifier(n_neighbors=5).fit(X_tr, y_tr)
+    scores.append(accuracy_score(y_te, modele.predict(X_te)))
+print(f"Exactitude sur 20 decoupages : min {min(scores):.3f}, max {max(scores):.3f}")
+print(f"Moyenne {np.mean(scores):.3f}, ecart type {np.std(scores):.3f}")
+```
+
+Un écart de plusieurs points entre deux graines suffit à inverser le classement de deux candidats : choisir un hyperparamètre sur la base d'un seul découpage revient à prendre une décision au hasard.
+
+Un second risque est le **gaspillage de données** : mettre 20 % ou 30 % des observations de côté sur un petit jeu prive le modèle d'apprentissage d'informations précieuses. Enfin, consulter répétitivement le même ensemble de test pour ajuster le modèle crée une **fuite d'information indirecte** : sélectionner la configuration qui a eu de la chance sur ce test, c'est déjà apprendre sur lui. La discipline professionnelle repose sur un triptyque :
+
+- **Entraînement** : ajustement des paramètres du modèle et prétraitements.
+- **Validation** : comparaison des hyperparamètres et des architectures, par validation croisée sur l'entraînement.
+- **Test final** : ensemble scellé, touché **une seule fois** à la toute fin pour estimer la performance en production.
+
+## La validation croisée à K plis
+
+La validation croisée à K plis (K fold) découpe les données d'entraînement en `K` sous ensembles de taille comparable (`K = 5` ou `K = 10` sont les valeurs classiques ; `K = 5` offre un bon compromis biais et variance). Pour chaque pli `i` de 1 à K :
+
+1. On entraîne le modèle sur les `K - 1` autres plis.
+2. On l'évalue sur le pli `i` mis à l'écart.
+3. On conserve le score du pli.
+
+Le résultat est la moyenne des K scores, accompagnée de son écart type. Chaque observation sert exactement une fois à l'évaluation et `K - 1` fois à l'entraînement : la taille moyenne d'entraînement vaut donc `(K - 1) / K` de `n`, soit 80 % pour `K = 5`, contre 75 % avec un hold out à 25 %. L'estimation souffre d'un biais plus faible car elle agrège plusieurs jeux d'entraînement quasiment complets.
+
+| Stratégie | Cas d'usage | Piège à éviter |
+| --- | --- | --- |
+| `KFold(shuffle=True)` | Régression, données ordonnées mais sans dépendance temporelle | `shuffle=False` si les lignes sont triées par classe |
+| `StratifiedKFold` | Classification, **choix par défaut** | Oublier de stratifier sur une classe rare |
+| `RepeatedKFold` / `RepeatedStratifiedKFold` | Petits jeux où l'on veut réduire la variance du score | Coût multiplié par `n_repeats` |
+| `LeaveOneOut` | Très petits échantillons (moins de 100IGNORER) et modèle peu coûteux | `n` entraînements, variance élevée des scores |
+| `GroupKFold` | Mesures répétées d'un même patient, client ou capteur | Utiliser `KFold` et laisser fuir l'identité du groupe |
+| `TimeSeriesSplit` | Séries temporelles, ventes, capteurs chronologiques | Mélanger le futur et le passé avec `shuffle=True` |
+
+### Stratification et comptage des plis
+
+`StratifiedKFold(n_splits=5, shuffle=True, random_state=42)` préserve approximativement la proportion de chaque classe dans chaque pli. `cross_val_score` choisit d'ailleurs automatiquement cette stratégie pour un classifieur et `KFold` pour un régresseur, mais passer explicitement l'objet à `cv=` reste la meilleure pratique pour rendre le protocole auditable. Le bloc suivant vérifie le comptage des classes et la taille moyenne d'entraînement.
+
+```python title="plis_stratifies.py"
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import StratifiedKFold, KFold
+
+X, y = load_iris(return_X_y=True)
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+tailles_train = []
+for i, (train_idx, val_idx) in enumerate(cv.split(X, y), 1):
+    tailles_train.append(len(train_idx))
+    classes, comptes = np.unique(y[val_idx], return_counts=True)
+    print(f"Pli {i} : train {len(train_idx)}, validation {len(val_idx)}, "
+          f"classes {dict(zip(classes.tolist(), comptes.tolist()))}")
+print(f"Taille moyenne d'entraînement : {np.mean(tailles_train):.1f} sur {len(X)} "
+      f"({np.mean(tailles_train) / len(X):.0%})")
+print("KFord simple sur donnees triees par classe :",
+      [np.unique(y[val]).tolist() for _, val in KFold(3, shuffle=False).split(X)])
+```
+
+Le dernier affichage montre le danger du `shuffle=False` sur des lignes ordonnées par classe : un pli peut ne contenir qu'une seule étiquette, rendant l'évaluation impossible ou biaisée.
+
+### Fuite de groupe : l'exemple du client répété
+
+Imaginons 20 clients, chacun avec 10 transactions portant une signature personnelle très reconnaissance. Si une même personne apparaît à la fois dans l'entraînement et dans la validation, le modèle ne généralise pas un comportement : il reconnaît le client. `GroupKFold` impose que tous les échantillons d'un même `groups` restent dans le même pli.
+
+```python title="group_kfold.py"
+import numpy as np
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import KFold, GroupKFold, cross_val_score
+
+rng = np.random.default_rng(42)
+n_clients, lignes_par_client = 20, 10
+X = []
+y = []
+groups = []
+for c in range(n_clients):
+    signature = rng.normal(0, 0.35, 4)
+    bloc = signature + rng.normal(0, 0.6, (lignes_par_client, 4))
+    X.append(bloc)
+    y.append(np.full(lignes_par_client, c % 2))
+    groups.append(np.full(lignes_par_client, c))
+X = np.vstack(X)
+y = np.concatenate(y)
+groups = np.concatenate(groups)
+modele = RandomForestClassifier(n_estimators=80, random_state=42, n_jobs=1)
+score_fuite = cross_val_score(modele, X, y, cv=KFold(5, shuffle=True, random_state=42)).mean()
+score_groupe = cross_val_score(modele, X, y, cv=GroupKFold(n_splits=5), groups=groups).mean()
+print(f"KFold standard, melangeant les clients : {score_fuite:.3f}")
+print(f"GroupKFold, clients jamais partages    : {score_groupe:.3f}")
+```
+
+L'écart spectaculaire entre les deux scores mesure le montant exact de la fuite de groupe : le premier score est un mirage, le second est le seul estimable en production sur un nouveau client. Pour combiner stratification et groupes, on dispose de `StratifiedGroupKFold`.
+
+### Validation croisée temporelle
+
+Sur une série chronologique, l'ordre des lignes porte l'information. Mélanger les dates avec `KFold(shuffle=True)` revient à entraîner sur le futur pour prédire le passé : c'est une **fuite temporelle** grave, surtout en finance ou en prévision de ventes. `TimeSeriesSplit` impose une fenêtre croissante : l'entraînement couvre toujours le passé, la validation le futur immédiatement suivant.
+
+```python title="timeseries_split.py"
+import numpy as np
+from sklearn.model_selection import TimeSeriesSplit
+
+X = np.arange(100).reshape(-1, 1)
+tscv = TimeSeriesSplit(n_splits=5)
+for pli, (train_idx, test_idx) in enumerate(tscv.split(X), 1):
+    print(f"Pli {pli} : train [{train_idx.min():2d}, {train_idx.max():2d}] "
+          f"| validation [{test_idx.min():2d}, {test_idx.max():2d}]")
+print("Regle : la validation commence toujours apres la fin de l'entraînement.")
+```
+
+Les indices sont contigus et strictement croissants : aucun point futur n'est jamais utilisé pour ajuster le modèle.
+
+### `cross_validate` pour un bilan complet
+
+`cross_val_score` ne renvoie qu'un tableau de scores. `cross_validate` retourne un dictionnaire contenant les scores de chaque métrique demandée, les temps `fit_time` et `score_time`, et optionnellement les estimateurs entraînés (`return_estimator=True`).
+
+```python title="cross_validate_multimetriques.py"
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_validate
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = load_breast_cancer(return_X_y=True)
+pipe = Pipeline([('scaler', StandardScaler()),
+                 ('clf', LogisticRegression(max_iter=2000))])
+res = cross_validate(pipe, X, y,
+                     cv=StratifiedKFold(5, shuffle=True, random_state=42),
+                     scoring=['accuracy', 'precision', 'recall', 'f1', 'roc_auc'],
+                     return_estimator=True)
+for metrique in ['accuracy', 'precision', 'recall', 'f1', 'roc_auc']:
+    s = res[f'test_{metrique}']
+    print(f"{metrique:9s} : {s.mean():.4f} +/- {s.std():.4f}")
+print(f"Temps moyen d'ajustement : {res['fit_time'].mean():.4f} s")
+print("Estimateurs recuperes :", len(res['estimator']))
+```
+
+Pour comparer deux modèles dont les moyennes sont proches, la règle pratique consiste à regarder si leurs intervalles « moyenne moins un ou deux écarts types » se recouvrent, ou à comparer les scores pli par pli sur les mêmes indices avant de conclure à une différence significative.
+
+## Le piège fatal : prétraiter hors du Pipeline
+
+C'est l'erreur la plus coûteuse en validation croisée. Appliquer `StandardScaler`, `SelectKBest` ou `PCA` sur **tout** `X` avant `cross_val_score` laisse fuir la statistique des plis de validation dans l'entraînement : le scaler connaît la moyenne et l'écart type du pli test, et `SelectKBest` sélectionne les colonnes en regardant leur corrélation avec **toutes** les étiquettes `y`, y compris celles du pli test.
+
+La démonstration suivante est volontairement spectaculaire : `X` est du bruit pur (1000 variables aléatoires), `y` est du bruit pur (100 étiquettes aléatoires). Il n'existe **aucune** relation réelle. Pourtant, `SelectKBest` appliqué avant la CV exploite le hasard de la sélection sur l'ensemble complet pour afficher un score très supérieur à 0,5, alors que le même sélecteur placé dans un `Pipeline` retombe au niveau du hasard.
+
+```python title="fuite_pretraitement.py"
+import numpy as np
+from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.pipeline import Pipeline
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(100, 1000))
+y = rng.integers(0, 2, size=100)
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+clf = LogisticRegression(max_iter=2000)
+
+X_fuit = SelectKBest(f_classif, k=20).fit_transform(X, y)
+score_fuit = cross_val_score(clf, X_fuit, y, cv=cv).mean()
+pipe = Pipeline([('select', SelectKBest(f_classif, k=20)), ('clf', clf)])
+score_propre = cross_val_score(pipe, X, y, cv=cv).mean()
+print(f"SelectKBest HORS Pipeline (fuite) : {score_fuit:.4f}")
+print(f"SelectKBest DANS Pipeline (propre): {score_propre:.4f}")
+print("Verite : X et y sont independants, la vraie performance est 0,50")
+```
+
+Le écart entre les deux scores est entièrement artificiel. La règle est absolue : **tout transformer qui apprend quoi que ce soit des données doit être une étape du `Pipeline`**, afin que `fit_transform` ne voie que les plis d'entraînement et que `transform` soit appliqué au pli de validation.
+
+## Recherche d'hyperparamètres
+
+### `GridSearchCV` : exploration exhaustive
+
+`GridSearchCV(estimator, param_grid, cv=..., scoring=..., n_jobs=1, refit=True)` teste toutes les combinaisons de la grille cartésienne, chacune évaluée par validation croisée, puis réentraîne automatiquement la meilleure configuration sur 100 % de l'entraînement grâce à `refit=True`. Pour un `Pipeline`, les paramètres d'une étape se nomment avec un double soulignement, par exemple `model__C` ou `scaler__with_mean`.
+
+Un point technique fréquent : combiner `penalty='l1'` avec le solveur par défaut `'lbfgs'` de `LogisticRegression` lève une `ValueError`. La solution consiste à passer une **liste de dictionnaires** dans `param_grid` pour définir des grilles conditionnelles compatibles.
+
+Le cas complet suivant porte sur `load_breast_cancer` : comparaison de deux solveurs et de valeurs de `C`, affichage du meilleur jeu de paramètres, du meilleur score de validation croisée, des cinq premières lignes de `cv_results_` et enfin de l'**unique** évaluation sur le test scellé.
+
+```python title="gridsearch_case.py"
+import pandas as pd
+from sklearn.datasets import load_breast_cancer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = load_breast_cancer(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.25, stratify=y, random_state=42
+)
+pipe = Pipeline([('scaler', StandardScaler()),
+                 ('model', LogisticRegression(max_iter=2000, random_state=42))])
+grille = [
+    {'model__penalty': ['l2'], 'model__C': [0.01, 0.1, 1.0, 10.0]},
+    {'model__penalty': ['l1'], 'model__C': [0.1, 1.0, 10.0], 'model__solver': ['liblinear']}
+]
+grid = GridSearchCV(pipe, grille, cv=StratifiedKFold(5, shuffle=True, random_state=42),
+                    scoring='f1', n_jobs=1, refit=True)
+grid.fit(X_train, y_train)
+print("Meilleurs parametres :", grid.best_params_)
+print("Meilleur F1 en CV :", round(grid.best_score_, 4))
+colonnes = ['rank_test_score', 'mean_test_score', 'std_test_score',
+            'param_model__C', 'param_model__penalty']
+print(pd.DataFrame(grid.cv_results_)[colonnes].sort_values('rank_test_score')
+      .head(5).round(4).to_string(index=False))
+print("Score F1 sur le test scelle (une seule fois) :",
+      round(grid.best_estimator_.score(X_test, y_test), 4))
+```
+
+`grid.best_estimator_` est déjà réajusté sur tout `X_train` : il ne faut pas le réentraîner, et surtout ne jamais appeler `grid.fit(X, y)` sur l'ensemble complet avant de mesurer le test.
+
+### Le principe d'or et le surapprentissage sur la validation
+
+La recherche d'hyperparamètres est elle même un apprentissage : tester 500 combinaisons sur le même jeu de validation revient à sélectionner la combinaison la plus chanceuse sur ce jeu. Le score de validation croisée devient alors optimiste, tandis que le score test reste honnête. C'est le **surapprentissage sur l'ensemble de validation** (biais de sélection multiple). Trois garde fous s'imposent :
+
+- La recherche (`GridSearchCV` ou `RandomizedSearchCV`) ne voit **jamais** `X_test`.
+- Le nombre de combinaisons reste proportionnel à la taille du jeu ; sur un petit dataset, privilégier une grille courte ou une recherche aléatoire.
+- Lorsque le jeu est trop petit pour sacrifier un test séparé, on utilise une **validation croisée imbriquée** : une boucle externe estime la performance générale du processus complet d'optimisation, et à chaque pli externe une boucle interne `GridSearchCV` règle les hyperparamètres sur les données d'entraînement de ce pli. Coût élevé, mais estimation sans biais.
+
+### `RandomizedSearchCV` : distributions continues et budget fixe
+
+Sur un grand espace, la grille exhaustive gaspille des essais : une grille 5 par 5 n'explore que 5 valeurs distinctes de chaque hyperparamètre. `RandomizedSearchCV(estimator, param_distributions, n_iter=20, random_state=42)` tire `n_iter` combinaisons dans des **distributions** : `scipy.stats.loguniform` explore `C` sur plusieurs ordres de grandeur à densité logarithmique constante, `uniform` couvre un intervalle continu et `randint` tire des entiers. À budget égal, 20 tirages探索nent 20 valeurs distinctes de chaque paramètre ; selon l'intuition de Bergstra et Bengio (2012), seuls quelques hyperparamètres expliquent l'essentiel de la performance, ce qui rend le tirage aléatoire plus efficace.
+
+```python title="randomized_search.py"
+import numpy as np
+from scipy.stats import loguniform, randint, uniform
+from sklearn.datasets import load_breast_cancer
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = load_breast_cancer(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.25, stratify=y, random_state=42
+)
+pipe = Pipeline([('scaler', StandardScaler()),
+                 ('model', RandomForestClassifier(random_state=42, n_jobs=1))])
+distributions = {
+    'model__n_estimators': randint(40, 121),
+    'model__max_depth': randint(3, 16),
+    'model__min_samples_leaf': randint(1, 8),
+    'model__max_features': uniform(0.3, 0.7)
+}
+search = RandomizedSearchCV(pipe, distributions, n_iter=12,
+                            cv=StratifiedKFold(3, shuffle=True, random_state=42),
+                            scoring='roc_auc', n_jobs=1, random_state=42)
+search.fit(X_train, y_train)
+print("Meilleurs parametres :", {k: round(v, 3) if isinstance(v, float) else v
+                                 for k, v in search.best_params_.items()})
+print("Meilleur ROC AUC en CV :", round(search.best_score_, 4))
+print("ROC AUC sur le test scelle :",
+      round(search.best_estimator_.score(X_test, y_test), 4))
+```
+
+Pour un espace de recherche encore plus vaste, l'**optimisation bayésienne** (Optuna, Hyperopt) ou le TPE s'appuient sur les essais précédents pour concentrer les évaluations dans les régions prometteuses ; ces bibliothèques ne sont pas installées ici, mais le principe se compare ainsi :
+
+| Méthode | Exploration | Forces | Limites |
+| --- | --- | --- | --- |
+| `GridSearchCV` | Exhaustive sur grille discrète | Reproductible, simple, idéale sous 50 combinaisons | Explosion combinatoire, explore mal les espaces continus |
+| `RandomizedSearchCV` | Tirage aléatoire à budget fixe | Efficace en grande dimension, distributions continues | Peut manquer un optimum très étroit |
+| Optimisation bayésienne | Adaptative, guidée par les essais passés | Converge vite sur modèles coûteux | Complexité d'usage, surapprentissage possible sur peu d'essais |
+
+En ingénierie, la question finale n'est pas « peut on gagner 0,3 % ? » mais « ce gain justifie t il trois heures de calcul et un risque de surajustement sur la validation ? » Souvent, un modèle simple bien protégé par une validation croisée propre vaut mieux qu'une grille immense.
+
+## Pièges classiques et bonnes pratiques
+
+- **Mettre `shuffle=True` sur une série temporelle** : c'est une fuite de futur. Utilisez `TimeSeriesSplit` et respectez l'ordre chronologique.
+- **Oublier `groups=` avec `GroupKFold`** : sans le tableau des identifiants de groupes, la séparation n'a pas lieu et la fuite persiste silencieusement.
+- **Prétraiter avant la validation croisée** : `StandardScaler`, `SelectKBest`, `PCA` et l'encodage appris doivent être des étapes du `Pipeline` passé à `cv=`.
+- **Évaluer `best_score_` comme s'il s'agissait du score final** : c'est un score de validation croisée optimiste, obtenu après sélection. Le seul score de généralisation est celui du test scellé, calculé une seule fois.
+- **Régler `n_jobs` sur tous les cœurs sans précaution** : sur Windows, le parallélisme multiprocessus peut planter hors bloc `if __name__ == '__main__'`. Préférez `n_jobs=1` dans les scripts autonomes ou `n_jobs` multi cœurs dans un module protégé.
+
+<Callout type="warn">
+
+Ne mélangez jamais les données avant un `train_test_split` temporel ou groupé. De même, n'appliquez jamais `GridSearchCV` sur l'ensemble complet `X, y` avant d'avoir isolé `X_test, y_test` : le meilleur score rapporté serait biaisé par la sélection et aucun test indépendant ne resterait pour le vérifier.
+
+</Callout>
+
+<Callout type="tip">
+
+Fixez toujours un `random_state` commun pour le découpage train test et l'objet de validation croisée afin que toutes les configurations soient comparées sur les **mêmes plis**. Cette paire de graines rend les comparaisons reproductibles et les écarts réellement imputables au modèle.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou attribut | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `train_test_split` | Sépare entraînement et test scellé | `train_test_split(X, y, stratify=y, random_state=42)` |
+| `KFold` | Découpage en K plis sans stratification | `KFold(5, shuffle=True, random_state=42)` |
+| `StratifiedKFold` | Plis respectant les proportions de classes | `StratifiedKFold(5, shuffle=True, random_state=42)` |
+| `GroupKFold` | Plis sans partage de groupes corrélés | `GroupKFold(n_splits=5)` avec `groups=groups` |
+| `TimeSeriesSplit` | Plis chronologiques à fenêtre croissante | `TimeSeriesSplit(n_splits=5)` |
+| `cross_val_score` | Moyenne des scores sur les K plis | `cross_val_score(pipe, X, y, cv=cv)` |
+| `cross_validate` | Scores multiples, temps et estimateurs | `cross_validate(pipe, X, y, cv=cv, scoring=['f1', 'roc_auc'])` |
+| `GridSearchCV` | Recherche exhaustive et `best_estimator_` | `GridSearchCV(pipe, grille, cv=cv, n_jobs=1)` |
+| `RandomizedSearchCV` | Recherche à budget fixe dans des distributions | `RandomizedSearchCV(pipe, dist, n_iter=20, random_state=42)` |
+
+Points essentiels à retenir :
+
+- Un unique `train_test_split` produit une estimation trop bruitée pour comparer des hyperparamètres ; la validation croisée à 5 plis réduit la variance et utilise mieux les données.
+- Le choix du splitteur dépend de la structure du jeu : stratification en classification, groupes pour mesures répétées, fenêtre croissante pour séries temporelles.
+- Tout prétraitement appris doit vivre dans un `Pipeline` passé à la validation croisée, sinon les statistiques des plis de validation fuient dans l'entraînement.
+- La recherche d'hyperparamètres s'entraîne uniquement sur l'entraînement ; `best_estimator_` est prêt à prédire, et le test scellé n'est évalué qu'une seule fois à la fin.
+
+**Livrable du chapitre :** vous savez mettre en place un protocole d'évaluation fiable et auditable, détecter et prévenir les fuites de données, et optimiser des hyperparamètres sans illusion de performance, sur des données tabulaires, groupées ou temporelles.
+
+## Exercices d'application
+
+<Exercise n="1" title="Comparer trois splitteurs sur des données groupées" level="Échauffement">
+
+Simulez 12 patients avec 8 mesures chacune, chaque patient ayant une signature propre et une étiquette binaire constante. Comparez `StratifiedKFold(n_splits=4, shuffle=True, random_state=42)` et `GroupKFold(n_splits=4)` avec un `DecisionTreeClassifier(max_depth=5, random_state=42)` et expliquez l'écart de scores.
+
+</Exercise>
+
+<Solution>
+
+`StratifiedKFold` ignore l'identité des patients : les mesures d'un même patient se retrouvent des deux côtés, donc l'arbre mémorise la signature individuelle. `GroupKFold` garantit qu'un patient est entièrement dans l'entraînement ou entièrement dans la validation.
+
+```python title="correction_1.py"
+import numpy as np
+from sklearn.model_selection import StratifiedKFold, GroupKFold, cross_val_score
+from sklearn.tree import DecisionTreeClassifier
+
+rng = np.random.default_rng(42)
+X, y, groups = [], [], []
+for patient in range(12):
+    signature = rng.normal(0, 1.5, 3)
+    X.append(signature + rng.normal(0, 0.4, (8, 3)))
+    y.append(np.full(8, patient % 2))
+    groups.append(np.full(8, patient))
+X, y, groups = np.vstack(X), np.concatenate(y), np.concatenate(groups)
+arbre = DecisionTreeClassifier(max_depth=5, random_state=42)
+cv_fuite = StratifiedKFold(n_splits=4, shuffle=True, random_state=42)
+cv_propre = GroupKFold(n_splits=4)
+print(f"Sans separation des patients : {cross_val_score(arbre, X, y, cv=cv_fuite).mean():.3f}")
+print(f"Avec GroupKFold : {cross_val_score(arbre, X, y, cv=cv_propre, groups=groups).mean():.3f}")
+```
+
+Le score avec `StratifiedKFold` est nettement gonflé par la fuite de patient, alors que `GroupKFold` estime la capacité réelle à classer un patient jamais vu.
+
+</Solution>
+
+<Exercise n="2" title="Démontrer une fuite de standardisation sur du bruit pur" level="Application">
+
+Générez `X` de forme `(80, 200)` par tirage normal standard et `y` binaire aléatoire. Avec `SVC(kernel='linear', random_state=42)`, comparez le score de validation croisée à 5 plis lorsque `StandardScaler` est appliqué à tout `X` avant `cross_val_score` contre le pipeline correct. Commentez l'écart.
+
+</Exercise>
+
+<Solution>
+
+Même si `StandardScaler` est un transformer sans étiquette, il calcule moyenne et écart type sur toutes les lignes : les plis de validation contribuent donc aux statistiques utilisées pour l'entraînement. Sur du bruit pur l'effet est faible mais systématique, et il s'amplifie avec le nombre de variables et l'amplitude des écarts.
+
+```python title="correction_2.py"
+import numpy as np
+from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(80, 200))
+y = rng.integers(0, 2, size=80)
+cv = StratifiedKFold(5, shuffle=True, random_state=42)
+X_deja_scale = StandardScaler().fit_transform(X)
+score_fuite = cross_val_score(SVC(kernel='linear', random_state=42), X_deja_scale, y, cv=cv).mean()
+pipe = Pipeline([('scaler', StandardScaler()), ('svc', SVC(kernel='linear', random_state=42))])
+score_propre = cross_val_score(pipe, X, y, cv=cv).mean()
+print(f"Scaler hors Pipeline : {score_fuite:.4f}")
+print(f"Scaler dans Pipeline : {score_propre:.4f}")
+```
+
+Le pipeline est la seule estimation valide : les statistiques de mise à l'échelle y sont recalculées sur les quatre plis d'entraînement de chaque itération.
+
+</Solution>
+
+<Exercise n="3" title="Régler un pipeline avec grille conditionnelle puis test scellé" level="Approfondissement">
+
+Sur `load_wine` (178 lignes, 13 variables), isolez 25 % de test stratifié. Recherchez le meilleur couple `C` et `penalty` pour `LogisticRegression(max_iter=2000, random_state=42)` au moyen d'une grille conditionnelle respectant les solveurs compatibles (`lbfgs` pour `l2`, `liblinear` pour `l1`), avec `scoring='accuracy'` et `cv=StratifiedKFold(5, shuffle=True, random_state=42)`. Affichez les trois meilleurs résultats et le score final unique sur le test.
+
+</Exercise>
+
+<Solution>
+
+La grille en deux dictionnaires évite la combinaison invalide entre `penalty='l1'` et `solver='lbfgs'`. Le `Pipeline` protège la standardisation à l'intérieur de chaque pli, et le test reste intact jusqu'à la dernière ligne.
+
+```python title="correction_3.py"
+import pandas as pd
+from sklearn.datasets import load_wine
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = load_wine(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.25, stratify=y, random_state=42
+)
+pipe = Pipeline([('scaler', StandardScaler()),
+                 ('model', LogisticRegression(max_iter=2000, random_state=42))])
+grille = [
+    {'model__penalty': ['l2'], 'model__solver': ['lbfgs'], 'model__C': [0.1, 1.0, 10.0]},
+    {'model__penalty': ['l1'], 'model__solver': ['liblinear'], 'model__C': [0.1, 1.0, 10.0]}
+]
+grid = GridSearchCV(pipe, grille, cv=StratifiedKFold(5, shuffle=True, random_state=42),
+                    scoring='accuracy', n_jobs=1, refit=True)
+grid.fit(X_train, y_train)
+cols = ['rank_test_score', 'mean_test_score', 'std_test_score',
+        'param_model__penalty', 'param_model__C']
+print(pd.DataFrame(grid.cv_results_)[cols].sort_values('rank_test_score')
+      .head(3).round(4).to_string(index=False))
+print("Meilleur score de CV :", round(grid.best_score_, 4))
+print("Exactitude finale sur le test scelle :",
+      round(grid.best_estimator_.score(X_test, y_test), 4))
+```
+
+Le meilleur modèle atteint généralement une exactitude proche de 0,95 à 1,00 sur les vins ; le score de test, mesuré une seule fois, confirme que le réglage n'a pas surajusté la validation.
+
+</Solution>

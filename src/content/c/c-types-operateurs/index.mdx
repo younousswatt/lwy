@@ -95,6 +95,53 @@ printf("quantite=%d prix=%.2f initiale=%c\n", quantite, prix, initiale);
 
 Passer un argument d'un type qui ne correspond pas à son spécificateur de format entraîne un comportement indéfini. Activez les avertissements du compilateur.
 
+## Choisir un type et prévoir le résultat
+
+Un type répond à deux questions : quelles valeurs la variable peut-elle représenter, et quelles opérations ont un sens dessus ? `int` convient à un compteur entier de taille raisonnable; `double` convient à une mesure décimale; `size_t` sert notamment à représenter une taille ou un indice. Le nom du type ne décrit pas l'unité métier : une distance en centimètres reste un nombre, mais son unité doit apparaître dans le nom ou le commentaire.
+
+Avant d'écrire une expression, calculez le type de ses opérandes. Dans `7 / 2`, les deux opérandes sont des entiers, donc la division entière produit `3`. Convertir le résultat après coup ne récupère pas la fraction perdue :
+
+```c
+double faux = (double)(7 / 2); /* 3.0 : trop tard */
+double correct = (double)7 / 2; /* 3.5 */
+```
+
+Le cast s'applique avant l'opération dans le second exemple. C'est une différence de logique, pas une différence de format d'affichage.
+
+```output
+division entière : 3
+division réelle  : 3.5
+```
+
+### Contre-exemple : mélanger une valeur signée et une non signée
+
+Les types `unsigned` ne représentent pas les nombres négatifs. Comparer un `int` négatif à un `size_t` peut convertir le négatif en une très grande valeur non signée. Une condition de boucle comme `for (int i = n - 1; i >= 0; i--)` peut aussi déborder ou ne pas s'arrêter si `i` est non signé.
+
+Pour parcourir un tableau à rebours, exprimez la condition sans soustraire une fois de trop :
+
+```c
+for (size_t i = longueur; i > 0; --i) {
+    printf("%zu\n", i - 1);
+}
+```
+
+Ici, `i` représente la quantité d'éléments qui restent à traiter. Lorsque `i` vaut zéro, la boucle s'arrête avant le calcul `i - 1`.
+
+### Vérifier l'entrée avant le calcul
+
+Une conversion ne valide pas toute seule les données. `scanf` indique le nombre de champs correctement lus, et l'application doit aussi contrôler les contraintes métier :
+
+```c
+int quantite;
+printf("Nombre de livres : ");
+if (scanf("%d", &quantite) != 1 || quantite < 0) {
+    fputs("Saisissez un entier positif ou nul.\n", stderr);
+    return 1;
+}
+```
+
+Un `scanf` réussi peut encore fournir une valeur absurde pour le domaine demandé. Pour un âge, vérifier seulement que l'entrée est un entier ne suffit pas; il faut définir et justifier une plage acceptable.
+
 ## Erreurs fréquentes
 
 **Attendre une division décimale entre deux entiers**

@@ -105,6 +105,57 @@ for (int i = 1; i <= 10; i++) {
 }
 ```
 
+## Construire une condition et tracer une boucle
+
+Une condition est une expression qui produit vrai ou faux. Dans une décision métier, traduisez d'abord la règle en mots, puis en expression. Par exemple : « le candidat est majeur et son dossier est complet » devient `age >= 18 && dossier_complet`. `&&` signifie que les deux règles doivent être vraies; `||` signifie qu'au moins une suffit.
+
+Les expressions `&&` et `||` sont évaluées de gauche à droite avec court-circuit. La partie droite de `pointeur != NULL && *pointeur > 0` n'est donc évaluée que si le pointeur n'est pas nul. Inverser les termes peut rendre le déréférencement dangereux.
+
+### Invariant d'une boucle
+
+Avant de coder une boucle, précisez trois choses :
+
+1. **Initialisation** : quelle valeur est correcte avant la première répétition ?
+2. **Condition** : quand faut-il continuer ?
+3. **Progression** : quelle instruction rapproche la boucle de sa fin ?
+
+Pour additionner les nombres de 1 à 4, `somme` contient après chaque passage la somme des nombres déjà parcourus :
+
+```c
+int somme = 0;
+for (int n = 1; n <= 4; ++n) {
+    somme += n;
+}
+printf("%d\n", somme);
+```
+
+```output
+10
+```
+
+La trace aide à voir l'invariant :
+
+| `n` avant le passage | `somme` avant | `somme` après |
+| ---: | ---: | ---: |
+| 1 | 0 | 1 |
+| 2 | 1 | 3 |
+| 3 | 3 | 6 |
+| 4 | 6 | 10 |
+
+### Contre-exemple : condition qui n'atteint jamais la fin
+
+```c
+int n = 1;
+while (n <= 4) {
+    printf("%d\n", n);
+    /* n n'est jamais modifié */
+}
+```
+
+La condition reste vraie indéfiniment, car il n'y a pas de progression. Il faut identifier explicitement la variable qui change, par exemple `++n`, et vérifier qu'elle change dans chaque chemin du corps de boucle.
+
+L'erreur inverse est un dépassement de borne : `n < 4` parcourt les valeurs 0, 1, 2 et 3, pas 4. Ce n'est pas toujours une erreur; c'est correct pour les indices d'un tableau de longueur 4, dont les indices valides vont de 0 à 3. Le choix dépend de ce que représente `n`.
+
 ## Erreurs fréquentes
 
 **Confondre `=` et `==`**
@@ -156,3 +207,14 @@ Utilisez une boucle bornée sur cinq tours, validez chaque lecture, comparez la 
 ## Livrable
 
 Un jeu de devinettes en console avec limite d'essais, contrôles d'entrée et tests des bornes.
+
+## Compiler les exercices de controle sous Windows
+
+Depuis le dossier contenant le fichier C, compilez d'abord puis lancez uniquement si la compilation a reussi :
+
+```powershell
+gcc .\conditions.c -std=c17 -Wall -Wextra -o .\conditions.exe
+if ($LASTEXITCODE -eq 0) { .\conditions.exe }
+```
+
+Essayez les valeurs aux limites dans la console, notamment zero et la derniere valeur incluse. Si le programme attend une entree, saisissez-la dans le terminal apres le lancement; `Ctrl+C` interrompt un programme bloque.

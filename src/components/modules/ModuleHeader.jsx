@@ -1,15 +1,29 @@
-import Badge from '../ui/Badge.jsx';
+import { getModuleBySlug, sectionLabel } from '../../data/modules.js';
+import { getModuleLanguageIcon } from '../../lib/moduleLanguageIcon.js';
 
 export default function ModuleHeader({ module }) {
+  const languageIcon = getModuleLanguageIcon(module);
+  const prerequisites = module.prerequisites
+    .map((slug) => getModuleBySlug(slug, module.track)?.title || slug)
+    .join(', ');
+
   return (
     <div className="module-heading">
-      <div className="module-heading-meta">
-        <span className="module-number">{String(module.order).padStart(2, '0')}</span>
-        <Badge>{module.section === 'pro' ? 'Projet' : module.section.charAt(0).toUpperCase() + module.section.slice(1)}</Badge>
+      <div className="module-heading-title">
+        <img
+          className="module-language-image module-language-image-large"
+          src={`${import.meta.env.BASE_URL}languages/${languageIcon}.svg`}
+          alt=""
+          aria-hidden="true"
+        />
+        <h1 className="page-title">{module.title}</h1>
       </div>
-      <h1 className="page-title">{module.title}</h1>
       <p className="page-description">{module.description}</p>
       <dl className="module-facts">
+        <div>
+          <dt>Parcours</dt>
+          <dd>{sectionLabel(module.section)}</dd>
+        </div>
         <div>
           <dt>Durée</dt>
           <dd>{module.duration}</dd>
@@ -21,7 +35,7 @@ export default function ModuleHeader({ module }) {
         {module.prerequisites.length > 0 && (
           <div>
             <dt>Prérequis</dt>
-            <dd>{module.prerequisites.join(', ')}</dd>
+            <dd>{prerequisites}</dd>
           </div>
         )}
       </dl>

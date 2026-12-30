@@ -109,6 +109,55 @@ Ne présumez pas que la ligne est terminée par `'\n'` : le buffer peut avoir é
 Un accès hors limites ou une chaîne sans terminateur entraîne un comportement indéfini. C vérifie peu de bornes automatiquement : transmettez les capacités et choisissez des fonctions de lecture bornées.
 </Callout>
 
+## Indices, chaînes et limites mémoire
+
+Un tableau C est une suite contiguë d'éléments de même type. Sa taille est fixée à la création pour un tableau automatique classique, et son premier indice vaut zéro. Si `longueur` vaut 5, les seuls indices valides sont 0, 1, 2, 3 et 4.
+
+```c
+int notes[5] = {12, 15, 9, 17, 14};
+for (size_t i = 0; i < 5; ++i) {
+    printf("note[%zu] = %d\n", i, notes[i]);
+}
+```
+
+`i < 5` protège l'accès `notes[i]`. La condition `i <= 5` est un contre-exemple : au dernier passage, elle lit `notes[5]`, en dehors du tableau. C ne vérifie pas automatiquement les bornes; le programme peut afficher une valeur incohérente ou corrompre la mémoire.
+
+### Pourquoi une chaîne a besoin de `'\0'`
+
+Une chaîne C est un tableau de caractères terminé par le caractère nul `'\0'`. Ce caractère marque la fin; il n'est pas la même chose que le chiffre zéro `'0'`. Pour stocker `"Dakar"`, il faut six cases : cinq lettres et le marqueur final.
+
+```c
+char ville[6] = "Dakar";
+printf("%s\n", ville);
+```
+
+```output
+Dakar
+```
+
+Écrire dans un tableau sans réserver le caractère final produit une chaîne non terminée. Les fonctions comme `printf("%s", ville)` continueront alors à lire la mémoire au-delà du tableau en cherchant `'\0'`.
+
+### Lire une ligne sans dépasser le tableau
+
+`fgets` reçoit la capacité réelle du tableau et s'arrête au plus tard à cette limite. Il peut conserver le saut de ligne; remplacez-le si nécessaire :
+
+```c
+#include <stdio.h>
+#include <string.h>
+
+char nom[64];
+if (fgets(nom, sizeof nom, stdin) != NULL) {
+    nom[strcspn(nom, "\n")] = '\0';
+    printf("Bienvenue, %s.\n", nom);
+}
+```
+
+`sizeof nom` vaut ici le nombre d'octets du tableau car `nom` est encore un tableau dans ce bloc. Dans un paramètre de fonction `char nom[]`, le paramètre est ajusté en pointeur; `sizeof nom` ne donne alors pas la longueur. Passez la capacité séparément :
+
+```c
+void afficher_nom(const char *nom, size_t capacite);
+```
+
 ## Erreurs fréquentes
 
 **Calculer `sizeof` dans une fonction**
@@ -156,3 +205,9 @@ Vérifiez les deux lectures, supprimez les sauts de ligne présents et testez `s
 ## Livrable
 
 Un analyseur de texte qui lit une ligne bornée, calcule des statistiques élémentaires et traite les cas de lignes absentes ou trop longues.
+
+## Verifier tableaux et chaines sous Windows
+
+Compilez le fichier avec `gcc .\tableaux.c -std=c17 -Wall -Wextra -o .\tableaux.exe`, puis lancez `.\tableaux.exe`. Essayez une chaine vide, une chaine a la longueur maximale autorisee et une entree plus longue que le tampon.
+
+Dans PowerShell, l'entree standard vient du terminal. Ne supposez pas que les limites testees sur un exemple court protegent contre une entree plus grande; verifiez systematiquement la capacite du tableau avant toute ecriture.

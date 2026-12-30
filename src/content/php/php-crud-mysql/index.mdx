@@ -140,6 +140,28 @@ Lorsque plusieurs écritures forment une seule opération logique, regroupez-les
 Les actions d'écriture (création, modification, suppression) utilisent POST et doivent être protégées contre les requêtes CSRF. Une requête GET doit rester sans effet secondaire.
 </Callout>
 
+## Relier une action HTTP à une modification de données
+
+CRUD signifie créer, lire, mettre à jour et supprimer. Chaque opération correspond à un besoin et doit vérifier un identifiant, une entrée et un résultat. Le fait qu'un bouton soit affiché ne prouve pas que le serveur a reçu une requête valide.
+
+### Pourquoi POST/Redirect/GET
+
+Après un formulaire `POST` réussi, redirigez vers une page `GET`. Si l'utilisateur actualise alors la page, le navigateur recharge l'affichage au lieu de renvoyer le formulaire. La redirection évite aussi de traiter deux fois une création après un double envoi.
+
+Cette technique ne remplace pas une protection contre les doublons métier. Si une opération ne doit jamais être répétée, définissez une contrainte unique ou un jeton d'idempotence côté serveur.
+
+### Identifiant, absence et suppression
+
+Un identifiant d'URL est une entrée non fiable. Validez son format, utilisez une requête préparée, puis distinguez « identifiant invalide », « ligne absente » et « erreur SQL ». La requête `DELETE` réussie peut affecter zéro ligne; ce cas ne signifie pas forcément qu'une erreur technique s'est produite.
+
+Un contre-exemple est d'afficher « supprimé » sans vérifier le nombre de lignes affectées. L'utilisateur reçoit alors un succès alors que l'identifiant ne correspond à aucun enregistrement.
+
+### Pagination et tri
+
+La pagination limite la quantité de données transférée et affichée. Calculez la limite et le décalage à partir d'entiers validés; sinon une valeur négative ou géante peut produire une erreur ou une requête coûteuse. Le tri doit venir d'une liste blanche de colonnes autorisées.
+
+La page suivante ne doit pas oublier le filtre de recherche courant. Testez ensemble recherche, tri et pagination afin de vérifier qu'ils décrivent toujours la même collection.
+
 ## Erreurs fréquentes
 
 **Faire une mutation avec GET**

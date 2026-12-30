@@ -750,68 +750,7 @@ Créez un gestionnaire de notes avec les fonctionnalités suivantes :
 Utilisez un tableau d'objets pour stocker les notes. Implémentez chaque fonctionnalité avec une fonction séparée.
 </Exercise>
 
-<Solution>
-```javascript
-// État initial
-let notes = [];
 
-// Ajouter une note
-function ajouterNote(titre, contenu) {
-  const note = {
-    id: Date.now(), // ID unique basé sur le timestamp
-    titre,
-    contenu,
-    date: new Date().toISOString(),
-  };
-  notes.push(note);
-  return note;
-}
-
-// Lister toutes les notes
-function listerNotes() {
-  return notes;
-}
-
-// Rechercher des notes par titre
-function rechercherNotes(titre) {
-  return notes.filter((note) =>
-    note.titre.toLowerCase().includes(titre.toLowerCase())
-  );
-}
-
-// Supprimer une note par titre (la première trouvée)
-function supprimerNote(titre) {
-  const index = notes.findIndex((note) => note.titre === titre);
-  if (index !== -1) {
-    const supprimee = notes.splice(index, 1)[0];
-    return supprimee;
-  }
-  return null;
-}
-
-// Convertir en JSON
-function notesEnJSON() {
-  return JSON.stringify(notes, null, 2);
-}
-
-// Charger depuis JSON
-function notesDepuisJSON(json) {
-  notes = JSON.parse(json);
-  return notes;
-}
-
-// Tests
-ajouterNote("Course", "Acheter des fruits");
-ajouterNote("Travail", "Terminer le projet");
-ajouterNote("Sport", "Courir 5km");
-
-console.log(listerNotes());
-console.log(rechercherNotes("course"));
-console.log(supprimerNote("Sport"));
-console.log(listerNotes());
-console.log(notesEnJSON());
-```
-</Solution>
 
 ## Livrable
 
@@ -853,3 +792,9 @@ Créez un gestionnaire de notes fonctionnel. Le gestionnaire doit inclure :
 - [MDN - JSON](https://developer.mozilla.org/fr/docs/Web/JavaScript/Reference/Global_Objects/JSON) : Documentation sur JSON et ses méthodes.
 - [JavaScript.info - Arrays](https://javascript.info/array-methods/) : Guide détaillé sur les méthodes de tableau avec exemples.
 - [JavaScript.info - Objects](https://javascript.info/object/) : Guide complet sur les objets, this, et les prototypes.
+
+## Executer les exercices sous Windows
+
+Enregistrez chaque exercice dans un fichier `.js`, par exemple `tableaux.js`. Dans le terminal PowerShell de VS Code, placez-vous dans le dossier du fichier puis lancez `node .\tableaux.js`. Utilisez `Get-Content .\tableaux.js` pour verifier rapidement le contenu si la sortie ne correspond pas a l'exercice.
+
+Les chaines JSON et les accents doivent etre enregistres en UTF-8. Dans VS Code, l'encodage s'affiche dans la barre d'etat; selectionnez **Enregistrer avec l'encodage > UTF-8** si les caracteres deviennent illisibles.

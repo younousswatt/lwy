@@ -130,6 +130,33 @@ Une garde fonctionnelle peut injecter un service d'authentification et renvoyer 
 Une route inconnue doit aboutir à une vue ou une redirection prévue. Une route cachée par une garde ne remplace pas un contrôle des autorisations côté serveur.
 </Callout>
 
+## Lire une route comme un contrat d'URL
+
+Une route associe une URL à un composant. Le chemin fixe le type de page; un paramètre comme `/livres/:id` identifie une ressource précise. Un lien `routerLink` laisse Angular Router gérer la navigation sans recharger toute l'application.
+
+```typescript
+export const routes: Routes = [
+  { path: "livres", component: ListeLivresComponent },
+  { path: "livres/:id", component: DetailLivreComponent },
+  { path: "", pathMatch: "full", redirectTo: "livres" },
+  { path: "**", component: PageIntrouvableComponent },
+];
+```
+
+`pathMatch: "full"` évite que la route vide corresponde à tous les chemins. La route `**` doit être placée après les routes précises, car le routeur choisit la première correspondance appropriée.
+
+### Paramètres et états manquants
+
+Un paramètre d'URL est une chaîne fournie par l'utilisateur; il peut être mal formé ou désigner une ressource absente. Convertissez-le selon le format attendu, puis traitez séparément l'état « chargement », « trouvé » et « introuvable ».
+
+Un contre-exemple consiste à afficher un livre par défaut quand l'identifiant ne correspond à rien. L'utilisateur croit alors consulter le livre demandé alors qu'il voit une autre donnée. Affichez plutôt un état introuvable ou redirigez avec un message clair.
+
+### Garde de route et sécurité
+
+Une garde améliore la navigation en empêchant l'accès à une vue lorsque l'état local ne convient pas, par exemple avant la connexion. Elle ne constitue pas une autorisation serveur : une API doit vérifier elle-même l'identité et les droits sur chaque ressource.
+
+Les routes enfants organisent une section partagée; le chargement différé réduit le code initial en chargeant une partie plus tard. N'utilisez pas ces mécanismes pour cacher une fonction sensible : les fichiers JavaScript envoyés au navigateur restent inspectables.
+
 ## Erreurs fréquentes
 
 **Oublier `RouterOutlet`**

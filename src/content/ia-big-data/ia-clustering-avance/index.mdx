@@ -1,0 +1,495 @@
+# Clustering hiérarchique et clustering par densité DBSCAN
+
+## Objectifs pédagogiques
+
+- Expliquer la logique agglomérative et la logique divisive du clustering hiérarchique, et lire un dendrogramme.
+- Comparer les critères de liaison Ward, simple, complète et moyenne, puis anticiper l'effet de chaînage.
+- Utiliser `AgglomerativeClustering` et convertir une matrice de liaison SciPy en étiquettes avec `fcluster`.
+- Évaluer une partition sans correspondance de labels grâce à l'indice de Rand ajusté.
+- Définir les points noyaux, frontières et de bruit de DBSCAN, et justifier le choix de `eps` par la courbe des distances au k ième voisin.
+- Comparer K moyennes, clustering hiérarchique et DBSCAN sur des formes non convexes.
+- Appliquer HDBSCAN sur des densités hétérogènes et identifier les limites de mise à l'échelle et de complexité.
+
+## Prérequis
+
+Ce chapitre s'appuie sur les notions de distance euclidienne, de mise à l'échelle avec `StandardScaler` et de clustering par centroïdes acquises dans le chapitre sur les K plus proches voisins et la classification bayésienne ainsi que dans le chapitre sur le clustering avec l'algorithme des K moyennes. Une familiarité avec les tableaux NumPy et les graphiques Matplotlib est nécessaire pour interpréter les dendrogrammes et les nuages étiquetés.
+
+## Dépasser les limites de K moyennes
+
+L'algorithme des K moyennes impose un nombre de groupes connu à l'avance et une géométrie de boules de tailles comparables. Il échoue sur des croissants imbriqués, des anneaux concentriques ou des groupes de densités très différentes. Deux familles complémentaires lèvent tout ou partie de ces contraintes : le **clustering hiérarchique**, qui construit une arborescence de fusions sans imposer au préalable le nombre de groupes, et le **clustering par densité**, qui suit les régions fortement peuplées et isole naturellement le bruit.
+
+## Clustering hiérarchique agglomératif
+
+### Agglomératif et divisif
+
+Le clustering hiérarchique existe en deux variantes. L'approche **agglomérative** (du bas vers le haut) démarre avec `n` clusters d'un seul point chacun, puis fusionne à chaque étape les deux groupes les plus proches jusqu'à ne former qu'un unique groupe. L'approche **divisive** (du haut vers le bas) part de l'ensemble complet et le scinde récursivement ; elle est plus coûteuse et moins utilisée en pratique. Nous nous concentrons sur l'approche agglomérative, disponible dans scikit learn via `AgglomerativeClustering`.
+
+### Lire un dendrogramme
+
+L'arbre des fusions est représenté par un **dendrogramme**. Les feuilles, en bas, correspondent aux observations (ou à un sous échantillon pour rester lisible). Chaque barre horizontale relie deux groupes à une hauteur égale à la **distance de fusion**. Plus cette hauteur est grande, plus les deux groupes sont dissemblables : couper l'arbre avec une ligne horizontale à une hauteur donnée produit exactement la partition obtenue à ce niveau de dissimilarité.
+
+Le module `scipy.cluster.hierarchy` fournit `linkage` pour calculer la matrice des fusions `Z` et `dendrogram` pour la dessiner. On limite volontairement l'affichage à 30 points afin que les feuilles restent distinguables, et on trace une ligne de coupe violette indiquant où obtenir trois groupes.
+
+```python title="dendrogramme.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.cluster.hierarchy import linkage, dendrogram
+from sklearn.datasets import make_blobs
+
+X, _ = make_blobs(n_samples=30, centers=3, cluster_std=0.7, random_state=42)
+Z = linkage(X, method='ward')
+fig, ax = plt.subplots(figsize=(9, 4.5))
+dendrogram(Z, ax=ax, leaf_rotation=90, leaf_font_size=7, color_threshold=4.5)
+ax.axhline(4.5, color='#6439ff', linestyle='--', linewidth=2)
+ax.set_title("Dendrogramme Ward et ligne de coupe")
+ax.set_xlabel("Indice des observations")
+ax.set_ylabel("Distance de fusion")
+plt.tight_layout()
+plt.show()
+print("Hauteurs des dernieres fusions :", np.round(Z[-4:, 2], 2))
+```
+
+La plus grande hauteur de fusion marque le moment où deux ensembles bien séparés sont réunis ; la coupe juste en dessous sépare précisément les trois nuages.
+
+### Les critères de liaison
+
+Le critère de liaison définit la distance entre deux **groupes** de points, et pas seulement entre deux points. Ce choix change radicalement la forme des clusters produits.
+
+| Critère | Définition de la distance entre groupes | Comportement typique |
+| --- | --- | --- |
+| Ward (`'ward'`) | Augmentation de l'inertie intra cluster causée par la fusion | Groupes compacts et équilibrés, proche de K moyennes mais déterministe |
+| Simple liaison (`'single'`) | Distance minimale entre un point de chaque groupe | Détecte les formes allongées ou non convexes, sensible au chaînage |
+| Liaison complète (`'complete'`) | Distance maximale entre un point de chaque groupe | Groupes compacts de petite taille, sensible aux outliers |
+| Liaison moyenne (`'average'`) | Moyenne des distances entre toutes les paires | Compromis robuste entre simple et complète |
+
+L'**effet de chaînage** (chaining) mérite une attention particulière : avec la simple liaison, une suite de points intermédiaires peut relier progressivement deux régions très éloignées, comme une chaîne de dominos. Cette propriété permet de retrouver des croissants, mais elle peut aussi fusionner deux classes distinctes dès qu'un pont de bruit existe.
+
+Le bloc suivant compare les quatre critères sur `make_moons` et évalue chaque partition avec l'**indice de Rand ajusté** (`adjusted_rand_score`). Contrairement au taux de points bien classés, cet indice ne dépend pas de la numérotation des groupes. Il vaut 1 pour un accord parfait, environ 0 pour un accord aléatoire, et peut devenir négatif lorsque la partition est moins cohérente que le hasard. C'est la métrique externe de référence en clustering lorsque les véritables étiquettes sont connues (ici uniquement pour l'évaluation pédagogique, jamais pour l'entraînement).
+
+```python title="criteres_liaison.py"
+import matplotlib.pyplot as plt
+from sklearn.cluster import AgglomerativeClustering
+from sklearn.datasets import make_moons
+from sklearn.metrics import adjusted_rand_score
+
+X, y_vrai = make_moons(n_samples=300, noise=0.06, random_state=42)
+methodes = ['ward', 'single', 'complete', 'average']
+couleurs = ['#6439ff', '#4f75ff', '#00ccdd', '#7cf5ff']
+resultats = {}
+for methode in methodes:
+    modele = AgglomerativeClustering(n_clusters=2, linkage=methode).fit(X)
+    ari = adjusted_rand_score(y_vrai, modele.labels_)
+    resultats[methode] = (modele.labels_, ari)
+    print(f"linkage={methode:9s} | ARI={ari:.4f}")
+
+fig, axes = plt.subplots(2, 2, figsize=(9, 8))
+for ax, methode, couleur in zip(axes.ravel(), methodes, couleurs):
+    labels, ari = resultats[methode]
+    ax.scatter(X[:, 0], X[:, 1], c=labels, cmap='coolwarm', s=18, alpha=0.85)
+    ax.set_title(f"{methode} | ARI {ari:.2f}")
+    ax.set_xlabel("Feature 1")
+    ax.set_ylabel("Feature 2")
+plt.tight_layout()
+plt.show()
+```
+
+Sur deux croissants, la simple liaison retrouve les formes non convexes là où Ward et la liaison complète coupent chaque lune en morceaux. En revanche, dès que du bruit relie les deux lunes, la simple liaison se dérègle par chaînage : le choix du critère dépend donc de la structure attendue et du niveau de bruit.
+
+### Paramètres sklearn et équivalence avec SciPy
+
+Dans `AgglomerativeClustering`, le paramètre s'appelle `linkage` et la métrique `metric` (l'ancien paramètre `affinity` a été retiré des versions récentes de scikit learn). Le critère `'ward'` exige une métrique euclidienne ; pour une distance de Manhattan, on utilisera `'average'` ou `'complete'` avec `metric='manhattan'`. L'objet expose `.labels_` et `.children_` (la matrice des fusions, équivalente aux deux premières colonnes de `Z` de SciPy).
+
+Pour passer d'un dendrogramme SciPy à des étiquettes, la fonction `fcluster(Z, t=3, criterion='maxclust')` coupe l'arbre de façon à obtenir exactement trois groupes. Le bloc suivant vérifie que cette voie et `AgglomerativeClustering` produisent la même partition sur `make_blobs`, à permutation des numéros près.
+
+```python title="scipy_vers_sklearn.py"
+import numpy as np
+from scipy.cluster.hierarchy import linkage, fcluster
+from sklearn.cluster import AgglomerativeClustering
+from sklearn.datasets import make_blobs
+from sklearn.metrics import adjusted_rand_score, contingency_matrix
+
+X, y_vrai = make_blobs(n_samples=180, centers=3, cluster_std=0.8, random_state=42)
+Z = linkage(X, method='ward')
+labels_scipy = fcluster(Z, t=3, criterion='maxclust')
+labels_sklearn = AgglomerativeClustering(n_clusters=3, linkage='ward').fit_predict(X)
+print("ARI SciPy contre verite :", round(adjusted_rand_score(y_vrai, labels_scipy), 4))
+print("ARI sklearn contre verite :", round(adjusted_rand_score(y_vrai, labels_sklearn), 4))
+print("ARI SciPy contre sklearn :", round(adjusted_rand_score(labels_scipy, labels_sklearn), 4))
+print("Matrice de contingence SciPy contre sklearn :")
+print(contingency_matrix(labels_scipy, labels_sklearn))
+```
+
+La matrice de contingence montre une correspondance univoque entre les numéros des deux outils : chaque ligne ne place ses effectifs que dans une seule colonne.
+
+### Complexité et transition vers le Big Data
+
+Le clustering hiérarchique agglomératif demande `O(n ** 2)` de mémoire pour conserver la matrice des distances et `O(n ** 2 log n)` de temps. Au delà de quelques dizaines de milliers d'observations, l'approche devient impraticable sans échantillonnage ou stratégie de réduction (comme BIRCH). À titre de comparaison, `MiniBatchKMeans` traite de très grands volumes avec un coût quasi linéaire par passe. Le clustering hiérarchique reste en revanche imbattable pour explorer une petite population et visualiser l'organisation multi niveaux des groupes.
+
+## DBSCAN : clustering par densité
+
+### Philosophie et définitions
+
+DBSCAN (Density Based Spatial Clustering of Applications with Noise, Ester et al. 1996) ne cherche pas des centroïdes : il regroupe les points situés dans des **régions de forte densité**, séparées par des zones de faible densité. Trois conséquences majeures le distinguent de K moyennes : il découvre des formes **arbitraires** (croissants, cercles, spirales), il détecte nativement le **bruit** avec le label de bruit noté moins un dans `.labels_`, et il **ne demande pas de connaître le nombre de groupes** à l'avance.
+
+L'algorithme repose sur deux hyperparamètres : `eps`, le rayon du voisinage, et `min_samples`, le nombre minimal de points requis dans ce rayon pour former un **point noyau**. Point subtil et piège classique : scikit learn **compte le point lui même** dans `min_samples`. Ainsi `min_samples=5` signifie le point considéré plus quatre voisins dans une boule de rayon `eps`.
+
+Chaque observation appartient à exactement une des trois catégories :
+
+- **Point noyau** : au moins `min_samples` points (lui même inclus) à une distance inférieure ou égale à `eps`.
+- **Point frontière** : moins de `min_samples` points dans son voisinage, mais situé dans le voisinage d'au moins un point noyau. Il est rattaché au cluster de ce noyau et ne propage pas la croissance.
+- **Point de bruit** : ni noyau ni frontière ; il reçoit le label de bruit noté moins un.
+
+Un point `q` est **directement accessible** depuis un point noyau `p` s'il est dans le voisinage `eps` de `p`. Deux points sont **connexes par densité** s'il existe une chaîne de points noyaux reliant leurs voisinages. Un cluster DBSCAN est une composante connexe par densité : il se propage de proche en proche à partir de ses points noyaux, exactement comme une goutte d'encre qui s'étend dans une région dense sans franchir les zones vides.
+
+Le mini DBSCAN from scratch suivant, écrit en NumPy pur sur 25 points, rend ces trois catégories explicites et affiche les voisinages de rayon `eps` autour des points noyaux.
+
+```python title="dbscan_scratch.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+X = np.vstack([rng.normal([-1.5, 0], 0.25, (12, 2)),
+               rng.normal([1.5, 0], 0.25, (10, 2)),
+               rng.uniform([-2.5, 2.2], [2.5, 2.6], (3, 2))])
+eps, min_samples = 0.55, 5
+dists = np.linalg.norm(X[:, None, :] - X[None, :, :], axis=2)
+voisins = [np.where(d <= eps)[0] for d in dists]
+noyaux = [i for i, v in enumerate(voisins) if len(v) >= min_samples]
+labels = np.full(len(X), -1, dtype=int)
+cluster_id = 0
+for i in noyaux:
+    if labels[i] != -1:
+        continue
+    labels[i] = cluster_id
+    file_attente = [j for j in voisins[i] if j != i]
+    while file_attente:
+        j = file_attente.pop()
+        if labels[j] == -1:
+            labels[j] = cluster_id
+        if labels[j] != cluster_id:
+            continue
+        if j in noyaux:
+            file_attente.extend([v for v in voisins[j] if labels[v] == -1])
+    cluster_id += 1
+
+print("Points noyaux :", noyaux)
+print("Points frontiere :", [i for i in range(len(X)) if labels[i] != -1 and i not in noyaux])
+print("Points de bruit :", np.where(labels == -1)[0].tolist())
+print("Effectifs par cluster :", {c: int(np.sum(labels == c)) for c in range(cluster_id)})
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+for c, couleur in zip(range(cluster_id), ['#6439ff', '#00ccdd']):
+    pts = X[labels == c]
+    ax.scatter(pts[:, 0], pts[:, 1], c=couleur, s=45, label=f"Cluster {c}")
+bruit = X[labels == -1]
+ax.scatter(bruit[:, 0], bruit[:, 1], c='#b8c0d0', marker='x', s=55, label='Bruit')
+for i in noyaux:
+    cercle = plt.Circle((X[i, 0], X[i, 1]), eps, fill=False,
+                        edgecolor='#6439ff', alpha=0.18, linewidth=1)
+    ax.add_patch(cercle)
+ax.set_title("Points noyaux, frontieres et bruit dans DBSCAN")
+ax.set_xlabel("Feature 1")
+ax.set_ylabel("Feature 2")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+Le comptage du point lui même explique pourquoi un `min_samples` trop élevé sur un petit échantillon détruit tous les points noyaux.
+
+### Choisir `eps` et `min_samples`
+
+La règle empirique de départ pour `min_samples` est environ deux fois le nombre de dimensions `d`, avec un plancher de 4 ou 5 en deux dimensions. Pour choisir `eps`, la **courbe des distances au k ième plus proche voisin** (k distance graph) est l'outil standard : avec `NearestNeighbors(n_neighbors=k).fit(X)`, on récupère la distance au k ième voisin de chaque point, on trie ces distances par ordre croissant et on repère le coude où la courbe s'envole brusquement. Les points situés au dessus de ce coude sont les points de bruit ; placer `eps` juste avant la montée sépare la densité commune du bruit.
+
+```python title="k_distance.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_moons
+from sklearn.neighbors import NearestNeighbors
+
+X, _ = make_moons(n_samples=400, noise=0.06, random_state=42)
+k = 5
+nn = NearestNeighbors(n_neighbors=k).fit(X)
+distances = nn.kneighbors(X)[0][:, k - 1]
+triees = np.sort(distances)
+print("Distance au 5e voisin, quantiles 50, 75, 90, 95 :",
+      np.round(np.percentile(triees, [50, 75, 90, 95]), 3))
+print("Valeur de eps recommandee avant la montee : 0.20")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(np.arange(len(triees)), triees, color='#4f75ff', linewidth=2)
+ax.axhline(0.20, color='#6439ff', linestyle='--', linewidth=2, label='eps = 0,20')
+ax.set_title("Courbe des distances au 5e plus proche voisin")
+ax.set_xlabel("Points tries par distance croissante")
+ax.set_ylabel("Distance au 5e voisin")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+La grille de paramètres suivante matérialise la sensibilité de DBSCAN. Un `eps` trop petit fragmente la structure en maints petits groupes et beaucoup de bruit ; un `eps` trop grand avale tout, y compris les points isolés, en un seul cluster géant.
+
+```python title="grille_dbscan.py"
+import matplotlib.pyplot as plt
+from sklearn.cluster import DBSCAN
+from sklearn.datasets import make_moons
+
+X, _ = make_moons(n_samples=350, noise=0.06, random_state=42)
+configs = [(0.10, 5), (0.20, 5), (0.40, 5), (0.20, 4), (0.20, 10), (0.50, 10)]
+fig, axes = plt.subplots(2, 3, figsize=(11, 6.5))
+for ax, (eps, min_s) in zip(axes.ravel(), configs):
+    lab = DBSCAN(eps=eps, min_samples=min_s).fit_predict(X)
+    n_clusters = len(set(lab) - {-1})
+    n_bruit = int(np.sum(lab == -1))
+    ax.scatter(X[:, 0], X[:, 1], c=lab, cmap='tab10', s=14, alpha=0.85)
+    ax.set_title(f"eps={eps}, min={min_s}, K={n_clusters}, bruit={n_bruit}")
+    ax.set_xlabel("Feature 1")
+    ax.set_ylabel("Feature 2")
+plt.tight_layout()
+plt.show()
+```
+
+Le couple `eps=0,20` et `min_samples=5` isole proprement les deux lunes, une valeur plus faible éclate chaque lune, et `eps=0,50` les fusionne en un seul ensemble.
+
+### Comparaison sur croissants : K moyennes, hiérarchique et DBSCAN
+
+Réunissons maintenant les trois familles sur une même figure. Des points isolés sont ajoutés pour rendre visible la gestion du bruit. La silhouette est calculée **en excluant les points de bruit** afin de ne pas pénaliser artificiellement DBSCAN ; on garde en tête que la silhouette favorise intrinsèquement les clusters convexes et peut donc attribuer un score modeste à deux croissants parfaitement séparés. L'indice de Rand ajusté, calculé en excluant également le bruit de la comparaison, donne une lecture plus fidèle de la structure retrouvée.
+
+```python title="comparaison_moons.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.cluster import AgglomerativeClustering, DBSCAN, KMeans
+from sklearn.datasets import make_moons
+from sklearn.metrics import adjusted_rand_score, silhouette_score
+
+X, y_vrai = make_moons(n_samples=450, noise=0.06, random_state=42)
+bruit = np.array([[0.0, 2.2], [-2.0, -1.6], [2.4, -1.4], [1.8, 2.0]])
+X = np.vstack([X, bruit])
+y_vrai = np.concatenate([y_vrai, np.full(len(bruit), -1)])
+
+modeles = {
+    'K moyennes': KMeans(n_clusters=2, init='k-means++', n_init=10, random_state=42),
+    'Hiérarchique simple': AgglomerativeClustering(n_clusters=2, linkage='single'),
+    'DBSCAN': DBSCAN(eps=0.20, min_samples=5)
+}
+fig, axes = plt.subplots(1, 3, figsize=(12, 4.2))
+for ax, (nom, modele) in zip(axes, modeles.items()):
+    lab = modele.fit_predict(X)
+    masque = lab != -1
+    sil = silhouette_score(X[masque], lab[masque])
+    ari = adjusted_rand_score(y_vrai[masque], lab[masque])
+    ax.scatter(X[:, 0], X[:, 1], c=lab, cmap='tab10', s=16, alpha=0.85)
+    ax.set_title(f"{nom}\nSilhouette {sil:.2f}, ARI {ari:.2f}")
+    ax.set_xlabel("Feature 1")
+    ax.set_ylabel("Feature 2")
+    print(f"{nom:20s} | clusters {len(set(lab) - {-1})} | bruit {int(np.sum(~masque))} "
+          f"| silhouette {sil:.3f} | ARI {ari:.3f}")
+plt.tight_layout()
+plt.show()
+```
+
+K moyennes tranche chaque croissant en deux moitiés horizontales, la liaison simple suit les deux lunes mais rattache mal les points isolés, et DBSCAN retrouve les deux formes tout en classant les points isolés comme bruit.
+
+### HDBSCAN et densités hétérogènes
+
+Le point faible de DBSCAN apparaît lorsque deux groupes ont des densités très différentes : un `eps` adapté au groupe dense éclate le groupe diffus, tandis qu'un `eps` adapté au groupe diffus fusionne tout. **HDBSCAN** (Hierarchical DBSCAN) résout ce problème en construisant une hiérarchie sur toutes les valeurs possibles de `eps` et en conservant les clusters les plus stables ; il ne demande qu'un `min_cluster_size` (taille minimale d'un groupe) et un `min_samples` de robustesse, au lieu d'un rayon fixe. Depuis scikit learn 1.3, `from sklearn.cluster import HDBSCAN` est disponible directement, sans bibliothèque externe.
+
+L'expérience suivante oppose DBSCAN et HDBSCAN sur deux nuages dont les écarts types diffèrent d'un facteur cinq.
+
+```python title="hdbscan_densites.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.cluster import DBSCAN, HDBSCAN
+
+rng = np.random.default_rng(42)
+dense = rng.normal([-2.0, 0.0], 0.18, (120, 2))
+diffus = rng.normal([2.0, 0.0], 0.90, (120, 2))
+X = np.vstack([dense, diffus])
+
+db = DBSCAN(eps=0.35, min_samples=5).fit_predict(X)
+hd = HDBSCAN(min_cluster_size=20, min_samples=5).fit_predict(X)
+for nom, lab in [('DBSCAN', db), ('HDBSCAN', hd)]:
+    print(f"{nom:8s} | clusters {len(set(lab) - {-1})} | bruit {int(np.sum(lab == -1))} "
+          f"| effectifs {dict(zip(*np.unique(lab, return_counts=True)))}")
+
+fig, axes = plt.subplots(1, 2, figsize=(10, 4.5))
+for ax, (nom, lab) in zip(axes, [('DBSCAN', db), ('HDBSCAN', hd)]):
+    ax.scatter(X[:, 0], X[:, 1], c=lab, cmap='tab10', s=22, alpha=0.85)
+    ax.set_title(f"{nom} sur densites heterogenes")
+    ax.set_xlabel("Feature 1")
+    ax.set_ylabel("Feature 2")
+plt.tight_layout()
+plt.show()
+```
+
+HDBSCAN sépare les deux densités alors qu'aucun `eps` unique ne peut convenir simultanément aux deux nuages. En complément, l'algorithme **OPTICS** propose une représentation ordonnée par accessibilité qui facilite le réglage sur données à densités variables.
+
+### Limites opérationnelles de DBSCAN
+
+DBSCAN dépend fortement de l'échelle : comme `eps` est un rayon exprimé dans les unités des variables, une colonne en euros de grande amplitude rend `eps` incomparable entre axes. Une standardisation via `StandardScaler` dans un `Pipeline` est donc indispensable. Le choix de la métrique (euclidienne, Manhattan, cosinus sur des vecteurs de texte) modifie également la notion de densité. Enfin, sans index spatial (`algorithm='kd_tree'` ou `'ball_tree'`), le calcul de la matrice des distances peut coûter `O(n ** 2)` en mémoire ; scikit learn choisit automatiquement une structure adaptée mais il convient de surveiller le coût sur très grands jeux.
+
+## Pièges classiques et bonnes pratiques
+
+- **Oublier que `min_samples` inclut le point lui même** : `min_samples=5` exige quatre voisins, pas cinq. Un réglage trop élevé sur de petits groupes classe tout comme bruit.
+- **Laisser la simple liaison sans examiner le bruit** : l'effet de chaînage peut réunir deux classes distinctes par une suite de points intermédiaires. Vérifiez toujours le dendrogramme et la stabilité des groupes.
+- **Utiliser `accuracy_score` pour comparer deux clusterings** : les numéros de groupes sont arbitraires. Préférez `adjusted_rand_score` avec vérité terrain ou `silhouette_score` sans vérité terrain.
+- **Calculer la silhouette en incluant les points de bruit** : le label de bruit n'est pas un cluster et fausse la moyenne. Masquez toujours `labels != -1` avant le calcul.
+- **Lancer DBSCAN sur des variables non standardisées** : `eps` n'a plus la même signification physique sur chaque axe, et la densité est dictée par la colonne de plus grande amplitude.
+
+<Callout type="warn">
+
+Le critère `'ward'` de `AgglomerativeClustering` impose la distance euclidienne. Pour une autre métrique comme Manhattan, choisissez `linkage='average'` ou `linkage='complete'` et passez `metric='manhattan'` ; l'ancien paramètre `affinity` n'est plus accepté.
+
+</Callout>
+
+<Callout type="tip">
+
+Pour un petit jeu de données (moins de 500 points), visualisez toujours le dendrogramme avant de fixer `n_clusters`. La hauteur des fusions révèle souvent le nombre naturel de groupes bien mieux qu'une boucle sur la silhouette.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou attribut | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `linkage` SciPy | Calcule la matrice des fusions hiérarchiques | `linkage(X, method='ward')` |
+| `dendrogram` SciPy | Dessine l'arbre des fusions | `dendrogram(Z, ax=ax, color_threshold=4.5)` |
+| `fcluster` SciPy | Découpe l'arbre en `t` groupes | `fcluster(Z, t=3, criterion='maxclust')` |
+| `AgglomerativeClustering` | Clustering agglomératif avec critère de liaison | `AgglomerativeClustering(n_clusters=2, linkage='single')` |
+| `DBSCAN` | Regroupement par densité avec détection du bruit | `DBSCAN(eps=0.2, min_samples=5)` |
+| `HDBSCAN` | Variante hiérarchique à densités variables | `HDBSCAN(min_cluster_size=20, min_samples=5)` |
+| `NearestNeighbors` | Distances au k ième voisin pour régler `eps` | `NearestNeighbors(n_neighbors=5).fit(X)` |
+| `adjusted_rand_score` | Accord entre partitions, invariant par permutation | `adjusted_rand_score(y_vrai, labels)` |
+| `silhouette_score` | Compacité et séparation sans vérité terrain | `silhouette_score(X[masque], labels[masque])` |
+
+Points essentiels à retenir :
+
+- Le clustering hiérarchique agglomératif construit un arbre de fusions dont la hauteur est une distance ; la ligne de coupe détermine le nombre de groupes sans initialisation aléatoire.
+- Ward privilégie des groupes compacts, la simple liaison suit les formes non convexes mais souffre de chaînage, la liaison complète et la moyenne offrent des compromis intermédiaires.
+- DBSCAN découvre des formes arbitraires et isole le bruit sans fixer `K`, à condition de régler `eps` et `min_samples` (qui inclut le point lui même) et de standardiser les données.
+- HDBSCAN et OPTICS prolongent l'approche par densité lorsque les densités sont hétérogènes ; l'indice de Rand ajusté évalue une partition sans dépendre des numéros de groupes.
+
+**Livrable du chapitre :** vous savez lire un dendrogramme, choisir un critère de liaison selon la forme attendue, régler DBSCAN par la courbe des distances au k ième voisin, isoler le bruit et comparer objectivement plusieurs familles de clustering sur des données non convexes.
+
+## Exercices d'application
+
+<Exercise n="1" title="Couper un dendrogramme et vérifier la stabilité" level="Échauffement">
+
+Générez 40 points avec `make_blobs(n_samples=40, centers=3, cluster_std=0.8, random_state=42)`. Calculez la liaison Ward avec SciPy et affichez le dendrogramme avec une ligne de coupe horizontale. Comparez les étiquettes de `fcluster(Z, t=3, criterion='maxclust')` à celles de `AgglomerativeClustering(n_clusters=3, linkage='ward')` avec `adjusted_rand_score`.
+
+</Exercise>
+
+<Solution>
+
+La matrice `Z` produite par `linkage(X, method='ward')` et l'objet `AgglomerativeClustering(linkage='ward')` utilisent le même critère et la même métrique euclidienne par défaut : leurs partitions doivent coïncider à permutation des numéros près.
+
+```python title="correction_1.py"
+import matplotlib.pyplot as plt
+from scipy.cluster.hierarchy import linkage, dendrogram, fcluster
+from sklearn.cluster import AgglomerativeClustering
+from sklearn.datasets import make_blobs
+from sklearn.metrics import adjusted_rand_score
+
+X, _ = make_blobs(n_samples=40, centers=3, cluster_std=0.8, random_state=42)
+Z = linkage(X, method='ward')
+labels_scipy = fcluster(Z, t=3, criterion='maxclust')
+labels_sklearn = AgglomerativeClustering(n_clusters=3, linkage='ward').fit_predict(X)
+print("ARI entre fcluster et AgglomerativeClustering :",
+      round(adjusted_rand_score(labels_scipy, labels_sklearn), 4))
+print("Effectifs :", {c: int((labels_scipy == c).sum()) for c in (1, 2, 3)})
+
+fig, ax = plt.subplots(figsize=(9, 4.5))
+dendrogram(Z, ax=ax, leaf_rotation=90, leaf_font_size=6, color_threshold=5.0)
+ax.axhline(5.0, color='#6439ff', linestyle='--', linewidth=2)
+ax.set_title("Dendrogramme Ward sur 40 points")
+ax.set_xlabel("Observations")
+ax.set_ylabel("Distance de fusion")
+plt.tight_layout()
+plt.show()
+```
+
+L'indice de Rand ajusté vaut 1, ce qui confirme l'équivalence complète des deux interfaces pour le critère Ward.
+
+</Solution>
+
+<Exercise n="2" title="Détecter des anneaux concentriques avec DBSCAN" level="Application">
+
+Construisez deux anneaux concentriques avec `make_circles(n_samples=500, factor=0.5, noise=0.04, random_state=42)`, ajoutez 20 points de bruit uniformes, puis appliquez `DBSCAN(eps=0.10, min_samples=5)`. Affichez le nombre de clusters et de points de bruit, la silhouette hors bruit, et tracez les étiquettes obtenues.
+
+</Exercise>
+
+<Solution>
+
+Les deux anneaux sont séparés par une zone de faible densité : DBSCAN suit chaque anneau par connexité de densité sans avoir besoin de connaître le nombre de groupes. Les points uniformes ajoutés tombent dans des zones vides et reçoivent le label de bruit noté moins un.
+
+```python title="correction_2.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.cluster import DBSCAN
+from sklearn.datasets import make_circles
+from sklearn.metrics import silhouette_score
+
+rng = np.random.default_rng(42)
+X, y_vrai = make_circles(n_samples=500, factor=0.5, noise=0.04, random_state=42)
+bruit = rng.uniform([-1.3, -1.3], [1.3, 1.3], (20, 2))
+X = np.vstack([X, bruit])
+y_vrai = np.concatenate([y_vrai, np.full(20, -1)])
+lab = DBSCAN(eps=0.10, min_samples=5).fit_predict(X)
+masque = lab != -1
+print("Clusters decouverts :", len(set(lab) - {-1}))
+print("Points de bruit :", int(np.sum(~masque)))
+print("Silhouette hors bruit :", round(silhouette_score(X[masque], lab[masque]), 3))
+print("Effectifs par etiquette :", dict(zip(*np.unique(lab, return_counts=True))))
+
+fig, ax = plt.subplots(figsize=(7, 4.5))
+ax.scatter(X[:, 0], X[:, 1], c=lab, cmap='tab10', s=18, alpha=0.85)
+ax.set_title("Anneaux concentriques separes par DBSCAN")
+ax.set_xlabel("Feature 1")
+ax.set_ylabel("Feature 2")
+plt.tight_layout()
+plt.show()
+```
+
+Contrairement à K moyennes, qui couperait les anneaux en quartiers, DBSCAN retrouve l'anneau externe et l'anneau interne et isole les points épars.
+
+</Solution>
+
+<Exercise n="3" title="Comparer liaisons et DBSCAN sous bruit croissant" level="Approfondissement">
+
+Sur `make_moons(n_samples=400, noise=0.08, random_state=42)`, ajoutez successivement 0, 15 et 40 points de ponts uniformes placés entre les deux lunes. Pour chaque niveau de bruit, calculez `adjusted_rand_score` (hors bruit pour DBSCAN) de `AgglomerativeClustering(linkage='single', n_clusters=2)`, `AgglomerativeClustering(linkage='ward', n_clusters=2)` et `DBSCAN(eps=0.20, min_samples=5)`. Présentez les résultats dans un tableau et commentez l'effet de chaînage.
+
+</Exercise>
+
+<Solution>
+
+Le tableau met en évidence la fragilité de la simple liaison : quelques points de pont suffisent à relier les deux croissants, alors que DBSCAN les relègue au bruit et que Ward reste stable sur la forme globale quoique moins fidèle aux lunes.
+
+```python title="correction_3.py"
+import numpy as np
+import pandas as pd
+from sklearn.cluster import AgglomerativeClustering, DBSCAN
+from sklearn.datasets import make_moons
+from sklearn.metrics import adjusted_rand_score
+
+rng = np.random.default_rng(42)
+X_base, y_base = make_moons(n_samples=400, noise=0.08, random_state=42)
+lignes = []
+for n_ponts in (0, 15, 40):
+    ponts = rng.uniform([-0.3, -0.15], [0.3, 0.35], (n_ponts, 2))
+    X = np.vstack([X_base, ponts]) if n_ponts else X_base
+    y = np.concatenate([y_base, np.full(n_ponts, -1)]) if n_ponts else y_base
+    simple = AgglomerativeClustering(n_clusters=2, linkage='single').fit_predict(X)
+    ward = AgglomerativeClustering(n_clusters=2, linkage='ward').fit_predict(X)
+    db = DBSCAN(eps=0.20, min_samples=5).fit_predict(X)
+    masque = db != -1
+    lignes.append({'Ponts': n_ponts,
+                   'ARI simple': round(adjusted_rand_score(y, simple), 3),
+                   'ARI Ward': round(adjusted_rand_score(y, ward), 3),
+                   'ARI DBSCAN hors bruit': round(adjusted_rand_score(y[masque], db[masque]), 3),
+                   'Bruit DBSCAN': int(np.sum(~masque))})
+print(pd.DataFrame(lignes).to_string(index=False))
+```
+
+La simple liaison voit son ARI chuter dès que des points de pont apparaissent : c'est l'illustration directe de l'effet de chaînage. DBSCAN absorbe ces ponts dans le bruit et conserve les deux croissants intacts.
+
+</Solution>

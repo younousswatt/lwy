@@ -1,0 +1,59 @@
+# Traitement de gros volumes : mémoire, lots et Dask
+
+## Objectifs
+
+Vous apprendrez à estimer l'empreinte d'un jeu de données, traiter un CSV par morceaux et choisir entre optimisation NumPy, lecture en flux et calcul distribué.
+
+## Mesurer avant d'optimiser
+
+Un DataFrame est souvent plus volumineux que le fichier compressé : les chaînes et index ont un coût important. Mesurez `memory_usage(deep=True)` et ne chargez pas des colonnes inutiles. Filtrer les colonnes dès la lecture et choisir des types compacts réduit les copies.
+
+## Agrégation par morceaux
+
+`chunksize` renvoie un itérateur de DataFrames. Les agrégations simples se combinent en conservant des sommes et des effectifs, plutôt que de garder tous les morceaux en mémoire.
+
+```python title="moyenne_par_lot.py"
+import pandas as pd
+
+sommes = {}
+effectifs = {}
+for lot in pd.read_csv("mesures.csv", usecols=["region", "valeur"], chunksize=100_000):
+    part = lot.groupby("region")["valeur"].agg(["sum", "count"])
+    for region, ligne in part.iterrows():
+        sommes[region] = sommes.get(region, 0) + ligne["sum"]
+        effectifs[region] = effectifs.get(region, 0) + ligne["count"]
+
+moyennes = {region: sommes[region] / effectifs[region] for region in sommes}
+print(moyennes)
+```
+
+```output
+{'Dakar': 18.4, 'Thiès': 12.7}
+```
+
+Les valeurs de sortie illustrent le format attendu et dépendent du fichier `mesures.csv`. Pour des agrégations complexes, définissez comment chaque résultat partiel peut être combiné.
+
+## Parallélisme et Dask
+
+La vectorisation NumPy est souvent le premier levier. Le multiprocessing convient à des tâches CPU indépendantes, mais coûte de la mémoire et de la sérialisation. Dask distribue des tableaux ou DataFrames en partitions et exécute un graphe paresseux quand une action est demandée.
+
+```python title="dask_dataframe.py"
+import dask.dataframe as dd
+
+ventes = dd.read_csv("transactions-*.csv", usecols=["region", "montant"])
+resume = ventes.groupby("region").montant.mean().compute()
+print(resume)
+```
+
+```output
+region
+Dakar    18.4
+Thiès    12.7
+Name: montant, dtype: float64
+```
+
+Ne distribuez pas un calcul que Pandas traite confortablement : le coût d'ordonnancement peut dépasser le gain. Vérifiez le plan, la taille des partitions et la mémoire des travailleurs.
+
+## Exercice
+
+Sur un grand fichier de commandes, calculez nombre, somme et moyenne par région avec `chunksize`. Comparez le résultat à une lecture Pandas complète sur un petit échantillon et expliquez les limites de mémoire.

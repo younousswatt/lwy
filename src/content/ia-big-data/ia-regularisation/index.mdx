@@ -1,0 +1,45 @@
+# Surapprentissage, biais, variance et régularisation
+
+## Objectifs
+
+Vous saurez reconnaître sous ajustement et surapprentissage, expliquer le compromis biais variance et réduire la complexité d'un modèle par pénalisation.
+
+## Diagnostiquer la généralisation
+
+Un modèle sous ajusté ne représente pas les tendances des données, même sur l'apprentissage. Un modèle surajusté mémorise le bruit : son erreur d'apprentissage est faible mais son erreur sur des données nouvelles augmente. Comparez les scores d'entraînement et de validation, sans utiliser le jeu de test pour choisir le modèle.
+
+## Pénalités L1 et L2
+
+Ridge ajoute une pénalité proportionnelle à la somme des coefficients au carré. Lasso utilise la somme de leurs valeurs absolues et peut ramener certains coefficients à zéro. ElasticNet combine les deux. La régularisation dépend de l'échelle : standardisez les variables numériques dans un pipeline.
+
+```python title="comparer_ridge_lasso.py"
+import numpy as np
+from sklearn.linear_model import Lasso, Ridge
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+X = np.array([[1, 0], [2, 1], [3, 0], [4, 1], [5, 0]], dtype=float)
+y = np.array([2, 4, 6, 8, 10], dtype=float)
+for nom, modele in [
+    ("Ridge", Ridge(alpha=1.0)),
+    ("Lasso", Lasso(alpha=0.01, max_iter=10000)),
+]:
+    pipeline = make_pipeline(StandardScaler(), modele)
+    pipeline.fit(X, y)
+    print(nom, np.round(pipeline.predict([[6, 0]]), 2))
+```
+
+```output
+Ridge [9.56]
+Lasso [12.]
+```
+
+Les valeurs changent avec les données et le réglage de pénalisation ; comparez les modèles sur la même validation croisée. Un coefficient nul n'implique pas que la caractéristique est inutile dans tous les sous groupes.
+
+## Courbes de validation
+
+Testez une plage logarithmique de `alpha` et observez les scores de validation. Choisissez la zone stable, pas seulement le meilleur score isolé. Si plusieurs paramètres ont été testés, gardez le test final intact pour limiter l'optimisme lié aux essais.
+
+## Exercice
+
+Générez un jeu avec dix caractéristiques dont seules deux déterminent la cible. Comparez Ridge et Lasso avec validation croisée et discutez des coefficients estimés après mise à l'échelle.

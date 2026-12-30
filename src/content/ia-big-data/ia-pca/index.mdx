@@ -1,0 +1,468 @@
+# Réduction de dimension et analyse en composantes principales
+
+## Objectifs pédagogiques
+
+- Distinguer sélection de variables et extraction de caractéristiques, et justifier le besoin de réduire la dimension.
+- Formuler géométriquement l'analyse en composantes principales comme recherche d'axes orthogonaux de variance maximale.
+- Implémenter l'ACP en NumPy pur (centrage, covariance, valeurs propres, projection, reconstruction) et la valider contre scikit learn.
+- Expliquer le lien entre ACP et décomposition en valeurs singulières, et interpréter `components_`, `explained_variance_` et `singular_`.
+- Justifier la standardisation préalable lorsque les unités sont hétérogènes, sur un jeu réel.
+- Choisir le nombre de composantes par diagramme d'éboulis, seuil de variance cumulée ou `n_components` flottant.
+- Quantifier l'effet de la compression sur la visualisation, le temps de calcul et la précision d'un classifieur.
+
+## Prérequis
+
+Ce chapitre mobilise l'algèbre linéaire (produit matriciel, vecteurs propres, matrice symétrique, décomposition en valeurs singulières), les tableaux NumPy, les DataFrames Pandas et Matplotlib. Les notions de mise à l'échelle et de pipeline vues dans les chapitres précédents, notamment le chapitre sur les K plus proches voisins et la classification bayésienne, sont indispensables. Le lien avec la malédiction de la dimension présentée dans ce même chapitre est explicitement repris ici.
+
+## Pourquoi réduire la dimension
+
+Un jeu de données peut comporter 13 variables chimiques (`load_wine`), 30 mesures médicales (`load_breast_cancer`) ou 64 pixels (`load_digits`), et parfois des milliers de colonnes en génomique ou en texte. Trois motivations rendent la réduction de dimension quasi incontournable :
+
+- **Visualisation** : l'œil ne perçoit que deux ou trois axes. Projeter un espace de 50 dimensions sur un plan interprétable révèle des regroupements invisibles lorsqu'on choisit deux colonnes au hasard.
+- **Compression et mémoire** : représenter 95 % de l'information avec 10 composantes au lieu de 100 variables réduit le volume stocké et transmis, ainsi que le coût des calculs ultérieurs.
+- **Débruitage et généralisation** : les dernières composantes captent souvent des variations de faible amplitude liées au bruit de mesure. Les supprimer peut améliorer la robustesse d'un classifieur et limiter la malédiction de la dimension évoquée au chapitre sur les K plus proches voisins.
+
+Il faut distinguer deux stratégies. La **sélection de variables** conserve un sous ensemble des colonnes d'origine : le résultat reste directement lisible (« taille », « prix »). L'**extraction de caractéristiques** construit de nouveaux axes obtenus par combinaisons linéaires des variables initiales : chaque axe est plus informatif, mais moins directement interprétable. L'analyse en composantes principales (ACP, ou PCA en anglais) appartient à la seconde famille et est **non supervisée** : elle n'utilise jamais les étiquettes `y`.
+
+## Intuition géométrique de l'ACP
+
+L'ACP cherche un nouveau repère orthonormé dans lequel les données sont le plus « déployées » possible. Le premier axe, appelé première composante principale (PC1), est la direction passant par le nuage qui **maximise la variance des projections**. Le deuxième axe (PC2) est orthogonal au premier et capte la variance résiduelle maximale, et ainsi de suite. Chaque paire d'axes est orthogonale, donc l'information captée par les composantes successives n'est pas redondante.
+
+L'analogie de la photographie éclaire cette recherche : pour photographier un objet plat posé dans l'espace, on choisit l'angle de vue qui déploie le plus de détails plutôt qu'une prise de profil qui l'aplatit en une fine ligne. Le bloc suivant construit un nuage allongé selon la diagonale (`y` proche de `2x` plus un bruit), centre les données, calcule ses deux vecteurs propres et dessine les axes principaux depuis la moyenne à l'aide de simples segments `ax.plot` (sans aucune flèche).
+
+```python title="intuition_axes.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+x = rng.uniform(-3, 3, 150)
+X = np.column_stack([x, 2 * x + rng.normal(0, 0.65, 150)])
+moy = X.mean(axis=0)
+Xc = X - moy
+C = np.cov(Xc, rowvar=False)
+valeurs, vecteurs = np.linalg.eigh(C)
+ordre = np.argsort(valeurs)[::-1]
+valeurs, vecteurs = valeurs[ordre], vecteurs[:, ordre]
+print("Valeurs propres :", np.round(valeurs, 3))
+print("Part de variance PC1 :", round(valeurs[0] / valeurs.sum(), 4))
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.scatter(X[:, 0], X[:, 1], c='#4f75ff', s=22, alpha=0.75)
+for j, couleur in enumerate(['#6439ff', '#00ccdd']):
+    v = vecteurs[:, j] * np.sqrt(valeurs[j])
+    ax.plot([moy[0], moy[0] + 2 * v[0]], [moy[1], moy[1] + 2 * v[1]],
+            linewidth=3, color=couleur, label=f"Composante {j + 1}")
+ax.scatter([moy[0]], [moy[1]], c='#6439ff', marker='o', s=60, edgecolor='white')
+ax.set_title("Axes principaux d'un nuage allonge")
+ax.set_xlabel("Feature 1")
+ax.set_ylabel("Feature 2")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+Le premier axe suit la grande diagonale du nuage et concentre l'essentiel de la variance ; le second, perpendiculaire, ne mesure que l'épaisseur du ruban.
+
+## Les cinq étapes de l'ACP en NumPy pur
+
+Soit une matrice `X` de forme `(n, d)` avec `n` observations et `d` variables. La procédure mathématique se décompose en cinq étapes exactes :
+
+1. **Centrage** : soustraire la moyenne de chaque colonne, `Xc = X - X.mean(axis=0)`. L'ACP ne standardise pas les échelles par elle même : elle ne fait que déplacer l'origine au barycentre.
+2. **Matrice de covariance** : `C = np.cov(Xc, rowvar=False)`, où `rowvar=False` précise que les colonnes représentent les variables. De façon équivalente, `C = Xc.T @ Xc / (n - 1)`.
+3. **Décomposition spectrale** : `np.linalg.eigh(C)` calcule les valeurs propres et vecteurs propres d'une matrice réelle symétrique. On préfère `eigh` à `eig` car il garantit des valeurs propres réelles et des vecteurs orthonormés. On trie ensuite par valeurs propres décroissantes.
+4. **Choix des `k` axes** : on garde les `k` premiers vecteurs propres, colonnes de la matrice de projection `W` de forme `(d, k)`.
+5. **Projection et reconstruction** : `X_proj = Xc @ W` de forme `(n, k)`, et `X_recon = X_proj @ W.T + moy`. Le taux de variance expliquée par la composante `j` vaut `valeur_propre_j / somme_des_valeurs_propres`.
+
+Le bloc suivant implémente ces cinq étapes et compare le résultat à `sklearn.decomposition.PCA`. Les vecteurs propres sont définis à un signe près : deux implémentations peuvent choisir des orientations opposées sans changer la géométrie, d'où la comparaison en valeur absolue.
+
+```python title="pca_numpy.py"
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.decomposition import PCA
+
+X, _ = load_iris(return_X_y=True)
+n, d = X.shape
+k = 2
+moy = X.mean(axis=0)
+Xc = X - moy
+C = np.cov(Xc, rowvar=False)
+valeurs, vecteurs = np.linalg.eigh(C)
+ordre = np.argsort(valeurs)[::-1]
+valeurs, vecteurs = valeurs[ordre], vecteurs[:, ordre]
+W = vecteurs[:, :k]
+X_proj = Xc @ W
+X_recon = X_proj @ W.T + moy
+ratio_manuel = valeurs[:k] / valeurs.sum()
+
+pca = PCA(n_components=k).fit(X)
+print("Variance expliquee manuelle :", np.round(ratio_manuel, 5))
+print("Variance expliquee sklearn  :", np.round(pca.explained_variance_ratio_, 5))
+print("Ecart sur les axes (valeurs absolues) :",
+      np.round(np.abs(np.abs(W.T) - np.abs(pca.components_)).max(), 9))
+print("Erreur de reconstruction moyenne :", round(float(np.mean((X - X_recon) ** 2)), 5))
+print("Forme projectee :", X_proj.shape, "| forme reconstruite :", X_recon.shape)
+```
+
+L'accord est exact : l'ACP de scikit learn calcule bien la même décomposition sur les données centrées.
+
+## Lien avec la SVD et attributs de scikit learn
+
+Lorsque le nombre de variables `d` est grand, former la matrice de covariance `d` sur `d` est coûteux en mémoire (`O(d ** 2)`) et en temps (`O(n * d ** 2)`). scikit learn utilise donc directement la **décomposition en valeurs singulières** (SVD) de la matrice centrée : `Xc = U S Vt`, où `S` contient les valeurs singulières, `U` les directions des observations et `Vt` les axes principaux (les lignes de `Vt` sont les vecteurs propres de la covariance). Le lien est `explained_variance_ = S ** 2 / (n - 1)`.
+
+Le paramètre `svd_solver` accepte `'full'` (SVD complète), `'arpack'` (calcul des plus grandes valeurs singulières uniquement), `'randomized'` (approximation aléatoire très rapide sur de très grandes matrices) et `'auto'` (choix automatique selon les dimensions). Les attributs essentiels de l'objet ajusté sont :
+
+| Attribut ou méthode | Forme ou type | Signification |
+| --- | --- | --- |
+| `components_` | `(k, d)` | Les `k` axes principaux, stockés en **lignes** |
+| `explained_variance_` | `(k,)` | Variance portée par chaque composante |
+| `explained_variance_ratio_` | `(k,)` | Proportion de la variance totale conservée |
+| `mean_` | `(d,)` | Moyenne des colonnes soustraite avant projection |
+| `singular_` | `(k,)` | Valeurs singulières issues de la SVD |
+| `transform(X)` | `(n, k)` | Projection de nouvelles données |
+| `inverse_transform(Z)` | `(n, d)` | Reconstruction approximative dans l'espace d'origine |
+
+Le bloc suivant vérifie le lien algébrique entre `singular_` et `explained_variance_` et montre que `components_` coïncide avec les lignes de `Vt` de la SVD.
+
+```python title="lien_svd.py"
+import numpy as np
+from sklearn.datasets import load_wine
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+
+X, _ = load_wine(return_X_y=True)
+Xs = StandardScaler().fit_transform(X)
+pca = PCA(n_components=5, svd_solver='full').fit(Xs)
+U, S, Vt = np.linalg.svd(Xs - Xs.mean(axis=0), full_matrices=False)
+print("S singular_ :", np.round(S[:5], 3))
+print("S^2 / (n - 1) :", np.round(S[:5] ** 2 / (len(Xs) - 1), 3))
+print("explained_variance_ :", np.round(pca.explained_variance_, 3))
+print("Ecart components_ contre Vt :",
+      round(float(np.abs(np.abs(pca.components_) - np.abs(Vt[:5])).max()), 9))
+print("Facteur de compression :", round(pca.n_components_ / Xs.shape[1], 3))
+```
+
+## Standardisation avant ACP : un choix décisif
+
+L'ACP maximise la **variance**, donc elle est sensible aux unités. Sur `load_wine`, certaines variables (comme la surface des cendres ou la proline) ont des écarts types bien plus grands que d'autres (comme l'acidité malique). Sans standardisation, les colonnes de forte amplitude dominent PC1 et PC2, et les variables chimiques pourtant discriminantes de faible amplitude sont presque ignorées.
+
+Le bloc suivant compare les variances expliquées et les deux variables les plus influentes sur PC1 avec et sans `StandardScaler`.
+
+```python title="standardisation_pca.py"
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_wine
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+
+donnees = load_wine()
+X, noms = donnees.data, donnees.feature_names
+print("Ecart types bruts (min, max) :", round(float(X.std(axis=0).min()), 3),
+      round(float(X.std(axis=0).max()), 3))
+for etiquette, donnee in [('Sans standardisation', X),
+                          ('Avec StandardScaler', StandardScaler().fit_transform(X))]:
+    pca = PCA(n_components=2).fit(donnee)
+    charge = pd.Series(np.abs(pca.components_[0]), index=noms).sort_values(ascending=False)
+    print(f"{etiquette} : variance cumulee {pca.explained_variance_ratio_.sum():.3f}")
+    print("  Deux plus fortes contributions a PC1 :",
+          list(charge.head(2).index), np.round(charge.head(2).to_numpy(), 3))
+```
+
+Les deux jeux de composantes différent notablement : sans mise à l'échelle, la première composante est presque entièrement déterminée par la variable de plus grande amplitude. La règle pratique est simple : **standardiser dès que les unités ou les ordres de grandeur diffèrent**. On s'abstient uniquement lorsque toutes les colonnes partagent la même unité et que l'on souhaite préserver leurs dispersions naturelles (par exemple des pixels tous exprimés de 0 à 255).
+
+## Choisir le nombre de composantes k
+
+Trois approches se complètent. Le **diagramme d'éboulis** (scree plot) affiche la variance expliquée par composante en barres et la variance cumulée en courbe ; on y lit un coude ou on trace un seuil métier à 90 % ou 95 %. Le calcul du plus petit `k` atteignant le seuil se fait avec `np.searchsorted` sur la somme cumulée, ou plus simplement en passant un flottant à `PCA(n_components=0.95)` : scikit learn choisit alors automatiquement le nombre minimal de composantes qui conservent au moins 95 % de la variance (avec `svd_solver` automatique adapté à ce mode). Enfin, le gain réel se vérifie toujours en aval sur la tâche métier (classification, régression, visualisation).
+
+```python title="scree_plot.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_wine
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+
+X = StandardScaler().fit_transform(load_wine().data)
+pca = PCA().fit(X)
+cumul = np.cumsum(pca.explained_variance_ratio_)
+k95 = int(np.searchsorted(cumul, 0.95) + 1)
+auto = PCA(n_components=0.95).fit(X)
+print(f"Plus petit K pour 95 % de variance : {k95}")
+print(f"K choisi automatiquement par PCA(0.95) : {auto.n_components_}")
+print(f"Variance conservee : {cumul[k95 - 1]:.4f} avec {k95} axes sur {X.shape[1]} variables")
+
+fig, ax = plt.subplots(figsize=(9, 4.5))
+axes_x = np.arange(1, len(cumul) + 1)
+ax.bar(axes_x, pca.explained_variance_ratio_, color='#4f75ff', alpha=0.85,
+       label='Variance par composante')
+ax2 = ax.twinx()
+ax2.plot(axes_x, cumul, color='#6439ff', marker='o', linewidth=2.2,
+         label='Variance cumulee')
+ax2.axhline(0.95, color='#00ccdd', linestyle='--', linewidth=2)
+ax2.set_ylim(0, 1.05)
+ax.set_title("Diagramme d eboulis sur le jeu des vins")
+ax.set_xlabel("Numero de composante")
+ax.set_ylabel("Part de variance")
+ax2.set_ylabel("Variance cumulee")
+plt.tight_layout()
+plt.show()
+```
+
+Cinq composantes sur treize suffisent à conserver 95 % de l'information du jeu des vins, soit une division par plus de deux du nombre de variables.
+
+## Cas fil rouge : visualiser les vins et interpréter les axes
+
+Appliquons le pipeline complet à `load_wine` : 13 caractéristiques chimiques, 3 cépages. La projection 2D est colorée par la classe pour l'**explication a posteriori uniquement** : l'ACP n'a jamais reçu `y` pendant `fit`. Le fait que trois groupes distincts apparaissent spontanément prouve que la structure chimique porte l'information de cépage.
+
+Pour interpréter les axes, on examine les **chargements** (loadings), c'est à dire les poids `pca.components_` des variables originales dans chaque composante : une variable de charge positive élevée tire le nuage vers le côté positif de l'axe, une charge négative élevée vers l'autre côté.
+
+```python title="pca_wine.py"
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_wine
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+
+donnees = load_wine()
+X = StandardScaler().fit_transform(donnees.data)
+y = donnees.target
+pca = PCA(n_components=2).fit(X)
+Z = pca.transform(X)
+r1, r2 = pca.explained_variance_ratio_
+print(f"Variance expliquee : PC1 {r1 * 100:.1f} %, PC2 {r2 * 100:.1f} % "
+      f"(total {(r1 + r2) * 100:.1f} %)")
+
+charges = pd.DataFrame(pca.components_.T, index=donnees.feature_names,
+                       columns=['PC1', 'PC2'])
+print("Plus fortes contributions en valeur absolue sur PC1 :")
+print(charges.reindex(charges['PC1'].abs().sort_values(ascending=False).index)
+      .head(4).round(3).to_string())
+
+couleurs = ['#6439ff', '#00ccdd', '#4f75ff']
+fig, ax = plt.subplots(figsize=(8, 4.5))
+for classe, couleur in enumerate(couleurs):
+    masque = y == classe
+    ax.scatter(Z[masque, 0], Z[masque, 1], c=couleur, s=32, alpha=0.85,
+               label=f"Vin {classe + 1}")
+ax.set_title("Projection ACP des vins sur les deux premieres composantes")
+ax.set_xlabel(f"Composante 1 ({r1 * 100:.1f} % de variance)")
+ax.set_ylabel(f"Composante 2 ({r2 * 100:.1f} % de variance)")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+Les charges révèlent le sens chimique des axes : par exemple la proline et la flavonoïde pèsent fortement sur PC1, tandis que la couleur ou l'acidité participent davantage à PC2. L'ACP a réduit 13 mesures à 2 coordonnées en conservant plus de la moitié de la variance totale, sans jamais consulter les étiquettes.
+
+## Compression, débruitage et reconstruction d'images
+
+L'intérêt de la réduction se mesure aussi sur la tâche en aval. Sur `load_breast_cancer` (30 variables), un pipeline de régression logistique sur les 30 variables brutes est comparé à un pipeline insérant `PCA(n_components=10)` avant le classifieur. La validation croisée à 5 plis et le temps d'ajustement sont mesurés avec `cross_validate`.
+
+```python title="pca_classification.py"
+import time
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.decomposition import PCA
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import cross_validate, StratifiedKFold
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = load_breast_cancer(return_X_y=True)
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+pipelines = {
+    '30 variables': Pipeline([('scaler', StandardScaler()),
+                              ('clf', LogisticRegression(max_iter=2000))]),
+    '10 composantes': Pipeline([('scaler', StandardScaler()),
+                                ('pca', PCA(n_components=10, random_state=42)),
+                                ('clf', LogisticRegression(max_iter=2000))])
+}
+for nom, pipe in pipelines.items():
+    t0 = time.perf_counter()
+    res = cross_validate(pipe, X, y, cv=cv, scoring='accuracy')
+    print(f"{nom:15s} | exactitude {res['test_score'].mean():.4f} "
+          f"(+/- {res['test_score'].std():.4f}) | temps {time.perf_counter() - t0:.3f} s")
+pca = PCA(n_components=10, random_state=42).fit(StandardScaler().fit_transform(X))
+print(f"Variance conservee par 10 composantes : {pca.explained_variance_ratio_.sum():.4f}")
+```
+
+Dix composantes retiennent environ 95 % de l'information tout en réduisant sensiblement le coût de calcul, avec une exactitude très proche, parfois meilleure grâce au filtrage des directions bruitées.
+
+Enfin, `load_digits()` est un jeu **embarqué localement** : 1797 images de chiffres manuscrits de 8 sur 8 pixels, soit 64 variables, sans aucun téléchargement réseau. Projeter sur 30 composantes puis reconstruire avec `inverse_transform` divise le nombre de coordonnées transmises presque par deux tout en conservant des chiffres parfaitement reconnaissables.
+
+```python title="pca_digits.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_digits
+from sklearn.decomposition import PCA
+
+digits = load_digits()
+X = digits.data
+pca = PCA(n_components=30, random_state=42).fit(X)
+Z = pca.transform(X)
+X_rec = pca.inverse_transform(Z)
+print(f"Dimensions : {X.shape[1]} pixels vers {pca.n_components_} composantes")
+print(f"Variance conservee : {pca.explained_variance_ratio_.sum() * 100:.1f} %")
+print(f"Taux de compression : {pca.n_components_ / X.shape[1]:.2f}")
+
+fig, axes = plt.subplots(2, 10, figsize=(11, 3.2))
+for i in range(10):
+    axes[0, i].imshow(X[i].reshape(8, 8), cmap='gray', vmin=0, vmax=16)
+    axes[1, i].imshow(np.clip(X_rec[i].reshape(8, 8), 0, 16), cmap='gray', vmin=0, vmax=16)
+    for ax in (axes[0, i], axes[1, i]):
+        ax.axis('off')
+axes[0, 0].set_title("Originaux 64 pixels")
+axes[1, 0].set_title("Reconstruction 30 composantes")
+plt.tight_layout()
+plt.show()
+```
+
+Le léger lissage des traits illustre exactement ce que l'on perd en supprimant les directions de faible variance : l'essentiel de la forme du chiffre demeure, le bruit de tracé disparaît.
+
+## Pièges classiques et bonnes pratiques
+
+- **Oublier de centrer ou de standardiser** : l'ACP centre automatiquement les données, mais ne compense pas des unités hétérogènes. Utilisez `StandardScaler` dans un `Pipeline` dès que les colonnes n'ont pas la même échelle.
+- **Interpréter les signes des composantes comme absolus** : un vecteur propre et son opposé définissent le même axe. Seules les valeurs absolues des charges et les directions relatives ont un sens ; LAPACK peut inverser un signe d'une version à l'autre.
+- **Utiliser les étiquettes pour choisir les axes** : l'ACP est non supervisée. Colorer la projection par `y` sert uniquement à l'évaluation ou à la communication, jamais à l'ajustement, sous peine de fuite d'information si la sélection de `k` est guidée par le test.
+- **Confondre `components_` et vecteurs colonnes** : dans scikit learn, `components_` stocke les axes en **lignes** `(k, d)` ; pour projeter manuellement, il faut transposer.
+- **Croire que 95 % de variance garantit 95 % de précision** : la variance n'est pas toujours la direction pertinente pour la tâche supervisée. Des variantes supervisées comme LDA (analyse discriminante linéaire) optimisent directement la séparation des classes.
+
+<Callout type="warn">
+
+Lorsque `n_components` est un flottant compris entre 0 et 1, `PCA` ne conserve pas un nombre fixe d'axes : il choisit automatiquement le minimum permettant d'atteindre ce seuil de variance cumulée. Ce nombre peut varier si l'ensemble d'entraînement change, ce qui impose de placer le `PCA` dans un `Pipeline` ajusté sur chaque pli de validation croisée.
+
+</Callout>
+
+<Callout type="tip">
+
+Sur une matrice de plusieurs dizaines de milliers de variables, essayez `PCA(n_components=50, svd_solver='randomized', random_state=42)` : l'approximation aléatoire de la SVD donne une précision quasi identique pour une fraction du temps et de la mémoire.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou attribut | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `PCA` | Réduction non supervisée par axes de variance maximale | `PCA(n_components=0.95, random_state=42)` |
+| `np.linalg.eigh` | Valeurs et vecteurs propres d'une matrice symétrique | `np.linalg.eigh(C)` |
+| `np.linalg.svd` | Décomposition en valeurs singulières de la matrice centrée | `np.linalg.svd(Xc, full_matrices=False)` |
+| `components_` | Axes principaux en lignes `(k, d)` | `pca.components_.shape` |
+| `explained_variance_ratio_` | Part de variance par composante | `np.cumsum(pca.explained_variance_ratio_)` |
+| `transform` | Projection dans l'espace des composantes | `pca.transform(X)` |
+| `inverse_transform` | Reconstruction approximative | `pca.inverse_transform(Z)` |
+| `StandardScaler` | Mise à l'échelle avant ACP sur unités hétérogènes | `Pipeline([('scaler', StandardScaler()), ('pca', pca)])` |
+
+Points essentiels à retenir :
+
+- L'ACP construit des axes orthogonaux non supervisés qui maximisent successivement la variance des projections.
+- Les cinq étapes (centrage, covariance, valeurs propres avec `eigh`, sélection des `k` axes, projection) se reproduisent exactement en NumPy et correspondent à la SVD de la matrice centrée.
+- La standardisation est indispensable lorsque les variables ont des unités différentes ; les charges `components_` permettent d'interpréter le sens physique de chaque axe.
+- Le seuil de variance cumulée (`PCA(n_components=0.95)`) et la validation en aval guident le choix de `k`, avec un gain mesurable en compression, temps de calcul et parfois en précision.
+
+**Livrable du chapitre :** vous savez réduire et reconstruire un jeu de haute dimension, interpréter ses composantes principales, visualiser des données à nombreuses variables et intégrer l'ACP dans un pipeline de classification performant.
+
+## Exercices d'application
+
+<Exercise n="1" title="Reconstruire un nuage 2D avec une seule composante" level="Échauffement">
+
+Générez 200 points selon `y = 3x + bruit` avec `rng = np.random.default_rng(42)`, centrez les données, calculez les valeurs et vecteurs propres avec `np.linalg.eigh`, puis projetez sur la première composante et reconstruisez les points. Affichez le taux de variance conservée et l'erreur quadratique moyenne de reconstruction.
+
+</Exercise>
+
+<Solution>
+
+En dimension 2, garder le vecteur propre de plus grande valeur propre équivaut à projeter tous les points sur la droite de régression principale du nuage ; l'erreur de reconstruction mesure l'épaisseur perdue perpendiculairement à cet axe.
+
+```python title="correction_1.py"
+import numpy as np
+
+rng = np.random.default_rng(42)
+x = rng.uniform(-2, 2, 200)
+X = np.column_stack([x, 3 * x + rng.normal(0, 0.4, 200)])
+moy = X.mean(axis=0)
+Xc = X - moy
+C = np.cov(Xc, rowvar=False)
+valeurs, vecteurs = np.linalg.eigh(C)
+ordre = np.argsort(valeurs)[::-1]
+w = vecteurs[:, ordre[0]:ordre[0] + 1]
+Z = Xc @ w
+X_rec = Z @ w.T + moy
+print("Part de variance conservee :", round(valeurs[ordre[0]] / valeurs.sum(), 4))
+print("Erreur quadratique moyenne :", round(float(np.mean((X - X_rec) ** 2)), 4))
+print("Direction principale :", np.round(w.ravel(), 4))
+```
+
+La première composante absorbe plus de 99 % de la variance car le bruit perpendiculaire est faible devant l'amplitude de la diagonale.
+
+</Solution>
+
+<Exercise n="2" title="Comparer ACP brute et standardisée sur load_wine" level="Application">
+
+Sur `load_wine`, calculez le nombre de composantes nécessaires pour atteindre 95 % de variance cumulée avec et sans `StandardScaler`. Affichez les deux nombres et les cinq variables de plus forte charge absolue sur PC1 dans chaque cas, puis commentez l'influence des échelles.
+
+</Exercise>
+
+<Solution>
+
+Sans standardisation, la variable de plus grand écart type (proline) concentre presque toute la variance de PC1. Avec `StandardScaler`, chaque variable pèse équitablement et plusieurs descripteurs chimiques contribuent ensemble à l'axe.
+
+```python title="correction_2.py"
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_wine
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+
+donnees = load_wine()
+X, noms = donnees.data, donnees.feature_names
+for etiquette, donnee in [('Brut', X), ('Standardise', StandardScaler().fit_transform(X))]:
+    pca = PCA(n_components=0.95).fit(donnee)
+    charges = pd.Series(np.abs(pca.components_[0]), index=noms).sort_values(ascending=False)
+    print(f"{etiquette:12s} | composantes pour 95 % : {pca.n_components_}")
+    print("   Top 5 PC1 :", list(charges.head(5).index))
+```
+
+Le jeu standardisé demande davantage de composantes pour atteindre le même seuil, mais chacune représente une combinaison équilibrée de variables plutôt qu'une seule colonne de forte amplitude.
+
+</Solution>
+
+<Exercise n="3" title="ACP comme prétraitement d'un classifieur SVM" level="Approfondissement">
+
+Sur `load_breast_cancer`, comparez par validation croisée stratifiée à 5 plis un `SVC(kernel='rbf', random_state=42)` avec `StandardScaler` seul contre le même classifieur précédé de `PCA(n_components=8, random_state=42)`. Affichez l'exactitude moyenne, l'écart type et le temps total de chaque pipeline, ainsi que la variance conservée par les 8 composantes.
+
+</Exercise>
+
+<Solution>
+
+On enveloppe scaler, ACP et classifieur dans un `Pipeline` afin que la projection soit recalculée sur chaque pli d'entraînement (aucune fuite depuis le pli de validation). Le coût d'un SVM à noyau rbf dépend du nombre de dimensions, donc réduire 30 variables à 8 accélère nettement l'ajustement.
+
+```python title="correction_3.py"
+import time
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.decomposition import PCA
+from sklearn.model_selection import StratifiedKFold, cross_validate
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+
+X, y = load_breast_cancer(return_X_y=True)
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+pipelines = {
+    'SVC 30 variables': Pipeline([('scaler', StandardScaler()),
+                                  ('svc', SVC(kernel='rbf', random_state=42))]),
+    'SVC 8 composantes': Pipeline([('scaler', StandardScaler()),
+                                   ('pca', PCA(n_components=8, random_state=42)),
+                                   ('svc', SVC(kernel='rbf', random_state=42))])
+}
+for nom, pipe in pipelines.items():
+    t0 = time.perf_counter()
+    res = cross_validate(pipe, X, y, cv=cv, scoring='accuracy')
+    print(f"{nom:18s} | exactitude {res['test_score'].mean():.4f} "
+          f"(+/- {res['test_score'].std():.4f}) | temps {time.perf_counter() - t0:.3f} s")
+pca = PCA(n_components=8, random_state=42).fit(StandardScaler().fit_transform(X))
+print("Variance conservee par 8 composantes :", round(float(pca.explained_variance_ratio_.sum()), 4))
+```
+
+La compression à 8 axes conserve l'essentiel de l'information discriminante tout en divisant le temps de calcul, et la précision reste du même ordre, illustrant l'usage de l'ACP comme étape de débruitage et d'accélération.
+
+</Solution>

@@ -151,6 +151,40 @@ Exécutez les commandes depuis le dossier qui contient `package.json`. Les fichi
 Après le clonage d'un projet, commencez par `npm ci`, puis lancez le script indiqué par son README. Évitez de modifier les dépendances globales pour corriger une erreur propre à un seul projet.
 </Callout>
 
+## Lire le trajet d'une valeur dans Angular
+
+TypeScript vérifie le code avant son exécution; Angular relie ensuite la classe du composant, son template et les services. Une annotation `string` empêche d'affecter un nombre par erreur dans le code compilé, mais elle ne valide pas automatiquement une réponse HTTP reçue à l'exécution.
+
+```typescript
+interface Livre {
+  id: number;
+  titre: string;
+}
+
+function titrePourCarte(livre: Livre): string {
+  return livre.titre.trim();
+}
+```
+
+Le paramètre `livre` doit avoir la forme décrite par `Livre`. La fonction retourne une chaîne, et non le livre entier. Ce contrat réduit les ambiguïtés entre le modèle de données et la présentation.
+
+### Contre-exemple : faire taire le compilateur avec `any`
+
+```typescript
+const livre: any = { titr: "Une si longue lettre" };
+console.log(livre.titre.toUpperCase());
+```
+
+La propriété `titr` est mal orthographiée, mais `any` interdit au compilateur de le signaler. À l'exécution, `livre.titre` vaut `undefined`. Un type explicite aurait révélé l'erreur au moment de la compilation.
+
+Les données venant d'un formulaire ou d'un serveur doivent aussi être contrôlées à l'exécution. Une annotation TypeScript décrit ce que le programme attend; elle ne transforme ni ne nettoie une chaîne reçue.
+
+### De la classe au template
+
+La classe possède l'état et les méthodes; le template lit cet état et présente les interactions. Un clic appelle une méthode, qui modifie l'état, puis Angular met à jour l'affichage. Évitez de cacher une règle métier complexe dans une expression de template : nommez-la dans la classe ou un service pour pouvoir la tester.
+
+Le point d'entrée `main.ts` démarre l'application, `app.config.ts` configure les fournisseurs, et `app.routes.ts` décrit les écrans. Ce sont des responsabilités différentes; modifier la route ne remplace pas l'initialisation du composant.
+
 ## Erreurs fréquentes
 
 **Mélanger JavaScript et TypeScript**

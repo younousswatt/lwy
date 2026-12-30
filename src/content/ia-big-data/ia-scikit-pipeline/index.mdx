@@ -1,0 +1,526 @@
+# Prise en main de scikit et cycle de vie d'un modèle
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous serez capable de :
+
+* Expliquer la philosophie de l'API scikit learn et sa cohérence entre estimateurs.
+* Distinguer les trois catégories d'objets (estimateur, transformeur, prédicteur) et leurs méthodes principales.
+* Décrire le cycle de vie complet d'un modèle, du cadrage métier à l'inférence.
+* Construire un `Pipeline` robuste qui évite la fuite de données et encapsule le prétraitement.
+* Utiliser `ColumnTransformer` pour traiter des colonnes numériques et catégorielles dans un même flux.
+* Sauvegarder et recharger un modèle avec `joblib` et vérifier la reproductibilité des prédictions.
+* Comprendre les notions de dérive des données et de dérive du modèle en production.
+
+## Prérequis
+
+Ce chapitre s'appuie sur le module « Concepts fondamentaux du Machine Learning » (vocabulaire `X`, `y`, train/test, fuite de données, baseline) ainsi que sur les bases de Python, NumPy et pandas. Vous devez savoir lire un DataFrame et exécuter un script Python simple.
+
+## La philosophie de scikit learn
+
+### Une API unifiée
+
+La bibliothèque scikit learn repose sur une idée simple : tous les modèles partagent la même interface. On instancie un objet en passant des hyperparamètres, on appelle `.fit()` pour apprendre, puis `.predict()` ou `.transform()` selon le type d'objet. Cette cohérence permet de remplacer un algorithme par un autre en changeant une seule ligne.
+
+Quelques conventions à connaître :
+
+* Les hyperparamètres sont passés au constructeur (`LogisticRegression(C=1.0)`), jamais à `.fit()`.
+* Les attributs appris pendant l'entraînement se terminent par un underscore : `coef_`, `intercept_`, `classes_`, `n_features_in_`.
+* Ces attributs n'existent qu'après l'appel à `.fit()`. Les consulter avant provoque une erreur.
+* Les données passées à `.fit()` ne sont pas modifiées en place.
+
+```python
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.linear_model import LogisticRegression
+
+X, y = load_iris(return_X_y=True)
+
+# Instanciation : on fixe les hyperparamètres, aucune donnée n'est passée
+modele = LogisticRegression(max_iter=500, random_state=42)
+
+print("Avant fit, coef_ existe ?", hasattr(modele, "coef_"))
+
+# Apprentissage
+modele.fit(X, y)
+
+print("Après fit, coef_ existe ?", hasattr(modele, "coef_"))
+print("Forme de coef_       :", modele.coef_.shape)
+print("Classes apprises     :", modele.classes_.tolist())
+print("n_features_in_       :", modele.n_features_in_)
+print("Ordonnée à l'origine :", np.round(modele.intercept_, 3).tolist())
+```
+
+On voit clairement la séparation entre configuration (le constructeur) et apprentissage (`fit`). L'attribut `n_features_in_` mémorise le nombre de colonnes vues à l'entraînement, ce qui permet à scikit learn de détecter les incohérences plus tard.
+
+## Les trois catégories d'objets
+
+### Estimateur
+
+Un estimateur est tout objet qui apprend quelque chose à partir de données via `.fit(X, y)` ou `.fit(X)`. Les modèles prédictifs, les scalers et les réducteurs de dimension sont tous des estimateurs.
+
+### Transformeur
+
+Un transformeur est un estimateur qui sait aussi convertir des données via `.transform(X)`. La méthode `.fit_transform(X)` enchaîne les deux étapes sur le même jeu.
+
+Règle d'or : on appelle `.fit_transform()` sur le train, puis uniquement `.transform()` sur le test. Si on réajustait le transformeur sur le test, on introduirait une fuite de données.
+
+### Prédicteur
+
+Un prédicteur est un estimateur qui produit des sorties via `.predict(X)`. Certains offrent aussi `.predict_proba(X)` (probabilités par classe) et `.score(X, y)` (métrique par défaut : coefficient de détermination `R²` pour la régression, exactitude pour la classification).
+
+```python
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+
+X, y = load_breast_cancer(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+# Transformeur : StandardScaler
+scaler = StandardScaler()
+X_train_scaled = scaler.fit_transform(X_train)   # fit + transform sur le train
+X_test_scaled = scaler.transform(X_test)           # transform SEULEMENT sur le test
+
+print("Moyenne apprise (3 premières colonnes) :", np.round(scaler.mean_[:3], 3))
+print("Écart type appris (3 premières colonnes):", np.round(scaler.scale_[:3], 3))
+
+# Prédicteur : LogisticRegression
+clf = LogisticRegression(max_iter=5000, random_state=42)
+clf.fit(X_train_scaled, y_train)
+
+print("Score (exactitude) sur test :", round(clf.score(X_test_scaled, y_test), 4))
+print("Proba de la 1ère observation :", np.round(clf.predict_proba(X_test_scaled[:1]), 4))
+print("Classe prédite 1ère obs      :", clf.predict(X_test_scaled[:1]).tolist())
+```
+
+Remarquez que `score()` retourne l'exactitude pour ce classifieur. Pour un régresseur, la même méthode `score()` retournerait un `R²`. Cette uniformité est l'un des grands atouts de l'API.
+
+<Callout type="info">
+
+`.fit_transform()` est une commodité qui équivaut à `.fit()` puis `.transform()`, parfois optimisée en interne. Ne l'utilisez que sur les données d'apprentissage.
+
+</Callout>
+
+## Le cycle de vie complet d'un modèle
+
+Un projet de Machine Learning ne se résume pas à appeler `.fit()`. Le cycle de vie complet comprend les étapes suivantes.
+
+1. **Définir le problème et la métrique métier.** Quel résultat attend-on ? Comment mesurer le succès (exactitude, rappel, erreur en euros) ?
+2. **Collecter et explorer les données.** Comprendre les colonnes, les valeurs manquantes, les distributions.
+3. **Préparer et encoder.** Nettoyer, imputer, mettre à l'échelle, encoder les catégories.
+4. **Séparer train/test.** Réserver un jeu de test intact.
+5. **Choisir un algorithme.** Partir d'un modèle simple, établir une baseline.
+6. **Entraîner.** Appeler `.fit()` sur le train.
+7. **Évaluer.** Mesurer la performance sur le test avec la métrique choisie.
+8. **Régler.** Ajuster les hyperparamètres (souvent par validation croisée).
+9. **Sauvegarder.** Sérialiser le modèle pour le réutiliser.
+10. **Déployer et surveiller.** Mettre en production et suivre la dérive.
+
+### Dérive des données et dérive du modèle
+
+Une fois en production, le monde change. La **dérive des données** (data drift) apparaît lorsque la distribution des entrées évolue (nouveaux types de clients, nouvelle gamme de prix). La **dérive du modèle** (model drift) désigne la baisse de performance qui en résulte. La surveillance régulière des prédictions et le réentraînement périodique sont indispensables.
+
+```python
+import numpy as np
+from sklearn.datasets import load_diabetes
+from sklearn.model_selection import train_test_split
+from sklearn.dummy import DummyRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import root_mean_squared_error, r2_score
+
+# 1. Chargement
+X, y = load_diabetes(return_X_y=True)
+print("Dimensions X :", X.shape)
+print("Cible : progression de la maladie (valeur continue)")
+
+# 2. Séparation
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42
+)
+
+# 3. Baseline
+dummy = DummyRegressor(strategy="mean")
+dummy.fit(X_train, y_train)
+pred_dummy = dummy.predict(X_test)
+
+# 4. Modèle
+reg = LinearRegression()
+reg.fit(X_train, y_train)
+pred_train = reg.predict(X_train)
+pred_test = reg.predict(X_test)
+
+print(f"Baseline RMSE  : {root_mean_squared_error(y_test, pred_dummy):.2f}")
+print(f"Modèle RMSE    : {root_mean_squared_error(y_test, pred_test):.2f}")
+print(f"Modèle R2 test : {r2_score(y_test, pred_test):.3f}")
+print(f"Modèle R2 train: {r2_score(y_train, pred_train):.3f}")
+```
+
+Ce petit exemple illustre les étapes 1 à 7 du cycle. Le modèle linéaire bat nettement la baseline, ce qui justifie de continuer vers le réglage et le déploiement.
+
+## Le Pipeline : l'outil professionnel par excellence
+
+### Pourquoi un Pipeline
+
+Enchaîner manuellement `fit_transform` sur le train puis `transform` sur le test fonctionne, mais c'est fragile : on oublie une étape, on fuit des statistiques, on duplique du code. Le `Pipeline` de scikit learn résout ces problèmes.
+
+Un Pipeline :
+
+* enchaîne des étapes nommées `(nom, estimateur)` ;
+* appelle `fit_transform` sur chaque transformeur intermédiaire puis `fit` sur l'étape finale ;
+* lors de la validation croisée, réajuste chaque étape sur chaque pli d'entraînement (zéro fuite) ;
+* s'utilise comme un estimateur unique (`fit`, `predict`, `score`, `save`).
+
+```python
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+
+X, y = load_breast_cancer(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+pipe = Pipeline([
+    ("scaler", StandardScaler()),
+    ("model", LogisticRegression(max_iter=5000, random_state=42))
+])
+
+pipe.fit(X_train, y_train)
+print("Score test :", round(pipe.score(X_test, y_test), 4))
+
+# Inspection des étapes
+print("Étapes :", list(pipe.named_steps.keys()))
+print("Moyenne apprise (1ère colonne) :", round(pipe.named_steps["scaler"].mean_[0], 3))
+
+# Accès aux hyperparamètres avec la notation double underscore
+params = pipe.get_params()
+print("C du modèle :", params["model__C"])
+
+# Modification d'un hyperparamètre
+pipe.set_params(model__C=0.5)
+print("Nouveau C   :", pipe.get_params()["model__C"])
+
+# Validation croisée (le scaler est réajusté dans chaque pli)
+scores = cross_val_score(pipe, X_train, y_train, cv=5)
+print("CV scores   :", np.round(scores, 3))
+print("CV moyenne  :", round(scores.mean(), 3))
+```
+
+<Callout type="tip">
+
+Utilisez la notation `etape__parametre` (double underscore) pour adresser un hyperparamètre d'une étape précise. Les noms d'étapes eux-mêmes ne doivent pas contenir de double underscore.
+
+</Callout>
+
+### Cloner un estimateur
+
+La fonction `sklearn.base.clone` crée une copie vierge d'un estimateur (mêmes hyperparamètres, aucun attribut appris). C'est utile pour réentraîner un modèle depuis zéro sans partager d'état.
+
+```python
+from sklearn.linear_model import LogisticRegression
+from sklearn.base import clone
+
+modele_a = LogisticRegression(C=0.5, max_iter=1000)
+modele_b = clone(modele_a)
+
+print("Même classe       :", type(modele_b).__name__)
+print("Même hyperparam C :", modele_b.C)
+print("Même objet        :", modele_a is modele_b)
+```
+
+## ColumnTransformer : traiter des colonnes hétérogènes
+
+Les jeux de données réels mélangent colonnes numériques et colonnes catégorielles. `ColumnTransformer` applique un transformeur différent à chaque groupe de colonnes, puis concatène les résultats.
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+
+rng = np.random.default_rng(42)
+n = 300
+
+df = pd.DataFrame({
+    "age": rng.integers(18, 70, size=n).astype(float),
+    "revenu": rng.normal(250000, 80000, size=n).round(0),
+    "ville": rng.choice(["Dakar", "Abidjan", "Lomé"], size=n),
+    "canal": rng.choice(["mobile", "agence", "web"], size=n),
+})
+
+# On introduit quelques valeurs manquantes
+df.loc[rng.choice(n, 15, replace=False), "revenu"] = np.nan
+df.loc[rng.choice(n, 10, replace=False), "ville"] = np.nan
+
+# Cible simulée
+y = ((df["revenu"].fillna(250000) > 260000) & (df["age"] > 30)).astype(int)
+
+colonnes_num = ["age", "revenu"]
+colonnes_cat = ["ville", "canal"]
+
+pretraitement_num = Pipeline([
+    ("imputer", SimpleImputer(strategy="median")),
+    ("scaler", StandardScaler())
+])
+
+pretraitement_cat = Pipeline([
+    ("imputer", SimpleImputer(strategy="most_frequent")),
+    ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=False))
+])
+
+preprocesseur = ColumnTransformer([
+    ("num", pretraitement_num, colonnes_num),
+    ("cat", pretraitement_cat, colonnes_cat)
+])
+
+modele_complet = Pipeline([
+    ("prep", preprocesseur),
+    ("clf", LogisticRegression(max_iter=1000))
+])
+
+X_train, X_test, y_train, y_test = train_test_split(
+    df, y, test_size=0.2, random_state=42, stratify=y
+)
+
+modele_complet.fit(X_train, y_train)
+print("Score test :", round(modele_complet.score(X_test, y_test), 3))
+
+# Noms des colonnes après transformation
+noms = modele_complet.named_steps["prep"].get_feature_names_out()
+print("Nombre de colonnes transformées :", len(noms))
+print("Noms :", list(noms[:6]))
+```
+
+`get_feature_names_out()` est très utile pour relier les colonnes transformées aux colonnes d'origine, notamment quand on veut interpréter les coefficients du modèle.
+
+<Callout type="info">
+
+`handle_unknown='ignore'` dans `OneHotEncoder` protège le modèle en production : si une nouvelle catégorie apparaît (une nouvelle ville par exemple), elle sera encodée comme un vecteur de zéros au lieu de provoquer une erreur.
+
+</Callout>
+
+## Sauvegarde et rechargement d'un modèle
+
+### joblib plutôt que pickle brut
+
+Le module `joblib` est optimisé pour les objets contenant de grands tableaux NumPy, ce qui est le cas de la plupart des modèles scikit learn. Il est préférable au `pickle` standard pour ces objets.
+
+```python
+import os
+import tempfile
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+import joblib
+import sklearn
+
+X, y = load_iris(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+pipe = Pipeline([
+    ("scaler", StandardScaler()),
+    ("model", LogisticRegression(max_iter=500, random_state=42))
+])
+pipe.fit(X_train, y_train)
+pred_avant = pipe.predict(X_test)
+
+chemin = tempfile.NamedTemporaryFile(delete=False, suffix=".joblib").name
+try:
+    joblib.dump(pipe, chemin)
+    modele_charge = joblib.load(chemin)
+    pred_apres = modele_charge.predict(X_test)
+    identiques = np.array_equal(pred_avant, pred_apres)
+    print("Version sklearn :", sklearn.__version__)
+    print("Prédictions identiques après rechargement :", identiques)
+    print("Exemple de prédictions :", pred_apres[:5].tolist())
+finally:
+    os.remove(chemin)
+```
+
+### Bonnes pratiques de persistance
+
+* Enregistrez aussi la version de scikit learn (`sklearn.__version__`) utilisée pour l'entraînement.
+* Ne chargez jamais un fichier de modèle provenant d'une source non fiable : la désérialisation pickle/joblib peut exécuter du code arbitraire.
+* Pour un échange entre langages ou un déploiement longue durée, des formats comme ONNX offrent une alternative plus portable.
+
+<Callout type="warn">
+
+Un modèle sauvegardé avec une version de scikit learn peut se comporter différemment, voire refuser de se charger, avec une autre version. Conservez toujours la version de la bibliothèque dans les métadonnées du modèle.
+
+</Callout>
+
+## Pièges classiques et bonnes pratiques
+
+* **Oublier le `Pipeline`** : enchaîner les transformations à la main multiplie les risques de fuite de données, surtout en validation croisée.
+* **Appeler `fit_transform` sur le test** : c'est une fuite de données. Sur le test, uniquement `transform`.
+* **Regarder les attributs avant `fit`** : `coef_`, `classes_` et consorts n'existent qu'après l'entraînement.
+* **Noms d'étapes avec double underscore** : interdit, car `__` sert à adresser les hyperparamètres (`model__C`).
+* **Sauvegarder sans la version** : notez `sklearn.__version__` à côté du fichier modèle.
+* **Charger un pickle non fiable** : risque de sécurité majeur.
+* **Confondre score et métrique métier** : `score()` retourne une métrique par défaut (exactitude ou R²). Vérifiez qu'elle correspond à votre objectif.
+
+## Résumé du chapitre
+
+| Élément | Rôle | Exemple |
+| --- | --- | --- |
+| `fit(X, y)` | Apprendre les paramètres | `modele.fit(X_train, y_train)` |
+| `transform(X)` | Appliquer une transformation apprise | `scaler.transform(X_test)` |
+| `fit_transform(X)` | Ajuster puis transformer (train uniquement) | `scaler.fit_transform(X_train)` |
+| `predict(X)` | Prédire une classe ou une valeur | `modele.predict(X_test)` |
+| `predict_proba(X)` | Probabilités par classe | `modele.predict_proba(X_test)` |
+| `Pipeline` | Enchaîner étapes sans fuite | `Pipeline([('scaler', StandardScaler()), ('clf', LogisticRegression())])` |
+| `ColumnTransformer` | Prétraiter des colonnes de types différents | `ColumnTransformer([('num', scaler, cols_num)])` |
+| `joblib.dump/load` | Sauvegarder et recharger un modèle | `joblib.dump(pipe, 'modele.joblib')` |
+
+Points essentiels à retenir :
+
+* L'API scikit learn est uniforme : constructeur pour les hyperparamètres, `fit` pour apprendre, attributs appris en suffixe `_`.
+* Les trois familles d'objets (estimateur, transformeur, prédicteur) couvrent la quasi totalité des usages.
+* Le `Pipeline` est le standard professionnel pour éviter les fuites de données et fiabiliser le cycle d'entraînement.
+* `ColumnTransformer` permet de traiter proprement des colonnes numériques et catégorielles dans un même flux.
+* La persistance avec `joblib` doit toujours être accompagnée de la version de la bibliothèque et de précautions de sécurité.
+
+À la fin de ce chapitre, vous savez structurer un projet scikit learn proprement, du chargement des données à la sauvegarde du modèle. Le livrable est un Pipeline complet qui prétraite des données hétérogènes, s'entraîne, s'évalue et se sauvegarde de façon reproductible.
+
+## Exercices d'application
+
+<Exercise n="1" title="Reconnaître estimateur, transformeur et prédicteur" level="Échauffement">
+
+Pour chacun des objets suivants, indiquez s'il s'agit d'un estimateur, d'un transformeur, d'un prédicteur (un objet peut appartenir à plusieurs catégories) et citez sa méthode principale : `StandardScaler`, `LogisticRegression`, `KMeans`, `SelectKBest`.
+
+</Exercise>
+
+<Solution>
+
+* `StandardScaler` : estimateur et transformeur. Il apprend `mean_` et `scale_` via `fit`, puis transforme via `transform`.
+* `LogisticRegression` : estimateur et prédicteur. Il apprend `coef_` via `fit`, puis prédit via `predict` (et `predict_proba`).
+* `KMeans` : estimateur, transformeur et prédicteur (au sens affectation de cluster). Il apprend les centroïdes via `fit`, peut transformer via `transform` (distances) et affecter via `predict`.
+* `SelectKBest` : estimateur et transformeur. Il calcule des scores via `fit` puis réduit les colonnes via `transform`.
+
+```python
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.cluster import KMeans
+from sklearn.feature_selection import SelectKBest
+
+objets = [StandardScaler(), LogisticRegression(), KMeans(n_clusters=3, n_init=10), SelectKBest(k=2)]
+for obj in objets:
+    nom = type(obj).__name__
+    print(f"{nom:20s} fit={hasattr(obj,'fit')} transform={hasattr(obj,'transform')} predict={hasattr(obj,'predict')}")
+```
+
+</Solution>
+
+<Exercise n="2" title="Construire un Pipeline avec ColumnTransformer" level="Application">
+
+Créez un DataFrame simulé contenant deux colonnes numériques (`age`, `revenu`) avec quelques valeurs manquantes et une colonne catégorielle (`canal`). Construisez un `Pipeline` complet qui impute, met à l'échelle les numériques, encode la catégorie en one hot, puis entraîne une `LogisticRegression`. Affichez le score de test et les noms des colonnes transformées.
+
+</Exercise>
+
+<Solution>
+
+La solution reprend le schéma classique : deux sous pipelines (numérique et catégoriel) assemblés dans un `ColumnTransformer`, puis un prédicteur final.
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+
+rng = np.random.default_rng(0)
+n = 250
+df = pd.DataFrame({
+    "age": rng.integers(18, 65, size=n).astype(float),
+    "revenu": rng.normal(200000, 60000, size=n).round(0),
+    "canal": rng.choice(["agence", "mobile", "web"], size=n)
+})
+df.loc[rng.choice(n, 12, replace=False), "revenu"] = np.nan
+y = ((df["revenu"].fillna(200000) > 210000) | (df["canal"] == "web")).astype(int)
+
+prep = ColumnTransformer([
+    ("num", Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("scaler", StandardScaler())
+    ]), ["age", "revenu"]),
+    ("cat", Pipeline([
+        ("imputer", SimpleImputer(strategy="most_frequent")),
+        ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=False))
+    ]), ["canal"])
+])
+
+pipe = Pipeline([("prep", prep), ("clf", LogisticRegression(max_iter=1000))])
+X_train, X_test, y_train, y_test = train_test_split(df, y, test_size=0.2, random_state=42, stratify=y)
+pipe.fit(X_train, y_train)
+
+print("Score test :", round(pipe.score(X_test, y_test), 3))
+print("Colonnes   :", list(pipe.named_steps["prep"].get_feature_names_out()))
+```
+
+</Solution>
+
+<Exercise n="3" title="Sauvegarder et recharger un Pipeline" level="Approfondissement">
+
+Entraînez un Pipeline sur `load_diabetes` (régression), sauvegardez le dans un fichier temporaire avec `joblib`, rechargez le, puis vérifiez que les prédictions sont strictement identiques. Affichez aussi la version de scikit learn utilisée.
+
+</Exercise>
+
+<Solution>
+
+L'astuce est d'utiliser `tempfile.NamedTemporaryFile` pour créer un chemin temporaire, puis de supprimer le fichier dans un bloc `finally` pour ne laisser aucune trace.
+
+```python
+import os
+import tempfile
+import numpy as np
+import joblib
+import sklearn
+from sklearn.datasets import load_diabetes
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import Ridge
+
+X, y = load_diabetes(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+
+pipe = Pipeline([
+    ("scaler", StandardScaler()),
+    ("model", Ridge(alpha=1.0))
+])
+pipe.fit(X_train, y_train)
+pred_avant = pipe.predict(X_test)
+
+chemin = tempfile.NamedTemporaryFile(delete=False, suffix=".joblib").name
+try:
+    joblib.dump({"modele": pipe, "version": sklearn.__version__}, chemin)
+    paquet = joblib.load(chemin)
+    pred_apres = paquet["modele"].predict(X_test)
+    print("Version sklearn enregistrée :", paquet["version"])
+    print("Prédictions identiques      :", np.array_equal(pred_avant, pred_apres))
+    print("5 premières prédictions     :", np.round(pred_apres[:5], 2))
+finally:
+    os.remove(chemin)
+```
+
+</Solution>

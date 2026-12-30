@@ -94,6 +94,28 @@ Contrôlez aussi :
 Un test utile exprime un contrat : « après cette action, l'utilisateur voit ce résultat ». Évitez de tester une fonction interne simplement parce qu'elle existe si aucun comportement important n'en dépend.
 </Callout>
 
+## Construire un test qui protège une règle
+
+Un test unitaire isole un comportement et vérifie une observation. Le schéma **Arrange, Act, Assert** prépare le scénario, appelle l'opération, puis compare le résultat attendu. Le test doit nommer la règle métier, pas seulement la méthode technique.
+
+Pour un service qui marque un livre comme lu, testez au moins l'identifiant présent, l'identifiant absent et une deuxième mise à jour. Le premier cas vérifie le succès; les autres vérifient que l'état n'est pas corrompu quand l'entrée n'est pas celle attendue.
+
+### Tester un composant sans figer son apparence interne
+
+Un test de composant doit chercher les éléments comme le ferait l'utilisateur : par leur rôle, leur label ou leur texte accessible. Vérifiez qu'une action modifie ce qui est visible. Évitez de tester une classe CSS privée quand la promesse concerne le comportement.
+
+Un contre-exemple est un test qui passe parce qu'une méthode interne a été appelée, alors que le message de succès n'apparaît jamais. Le test valide l'implémentation, pas l'expérience promise.
+
+### Doubles et asynchronisme
+
+Un faux service donne une réponse contrôlée et reproductible. Il permet de tester une erreur HTTP sans dépendre d'un serveur réel. Pour un flux asynchrone, attendez explicitement l'état attendu; une assertion exécutée avant la réponse ne teste pas le succès.
+
+Ne remplacez pas toutes les dépendances par des mocks : si chaque test réimplémente le comportement du service, il peut confirmer un faux modèle. Gardez des tests d'intégration ciblés pour vérifier que les couches communiquent réellement.
+
+### Qualité au-delà des tests
+
+Les tests ne prouvent pas l'absence de tous les défauts. Complétez-les par les avertissements TypeScript, la compilation de production, la vérification d'accessibilité et des scénarios manuels sur petit écran. Après chaque échec, corrigez la cause plutôt que de supprimer l'assertion.
+
 ## Erreurs fréquentes
 
 **Tester seulement le chemin heureux**

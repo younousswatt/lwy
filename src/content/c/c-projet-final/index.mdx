@@ -79,6 +79,43 @@ Fournissez une commande de compilation reproductible, utilisez C17 et activez le
 La persistance ne rend pas une entrée fiable. Un utilisateur peut modifier le fichier à la main : vérifiez le format, les longueurs, les identifiants et les limites au chargement.
 </Callout>
 
+## Concevoir le gestionnaire avant de coder
+
+Un gestionnaire de contacts est une petite application de données, pas seulement un menu. Avant d'écrire des fonctions, fixez les règles : un contact possède un identifiant unique; un nom ne peut pas être vide; une suppression doit viser un contact existant; une erreur de fichier ne doit pas faire croire que l'enregistrement a réussi.
+
+### Décomposer les responsabilités
+
+Une fonction par opération rend les tests plus ciblés :
+
+- `ajouter_contact` valide et ajoute un objet en mémoire;
+- `chercher_contact` renvoie un indice ou un résultat explicite d'absence;
+- `supprimer_contact` retire exactement l'entrée choisie;
+- `charger_contacts` valide le contenu lu avant de le publier;
+- `sauvegarder_contacts` vérifie chaque écriture et la fermeture du fichier;
+- le menu lit les commandes et affiche les messages, sans contenir toute la logique de données.
+
+Le contre-exemple est un `main` qui lit, cherche, modifie et écrit chaque champ dans un seul bloc. Chaque changement augmente alors les chemins de contrôle à relire, et la recherche devient difficile à réutiliser sans afficher le menu.
+
+### Invariants et erreurs
+
+Après chaque opération, `0 <= nombre_contacts <= capacite` doit rester vrai. L'identifiant doit être unique, et chaque chaîne doit se terminer par `'\0'`. Si la capacité augmente, ne mettez à jour le pointeur et la capacité qu'après la réussite de `realloc`.
+
+La sauvegarde doit vérifier l'ouverture, les écritures et `fclose`. Pour éviter de remplacer un fichier valide par un fichier incomplet, une stratégie plus fiable écrit dans un fichier temporaire, vérifie le résultat, puis remplace l'ancien fichier si l'environnement le permet. Pour ce projet débutant, expliquez clairement le risque si vous écrivez directement dans le fichier final.
+
+### Plan de tests minimal
+
+| Scénario | Résultat attendu |
+| --- | --- |
+| Ajouter le premier contact valide | Le nombre d'éléments augmente de 1 |
+| Chercher un identifiant présent | Le bon contact est affiché |
+| Chercher un identifiant absent | Message explicite, données inchangées |
+| Ajouter un nom vide | Refus avec explication |
+| Supprimer le dernier contact | Liste vide, programme toujours utilisable |
+| Charger un fichier absent ou mal formé | Erreur visible, aucune donnée inventée |
+| Quitter puis recharger | Les contacts sauvegardés sont retrouvés |
+
+Une sortie plausible n'est pas une preuve : vérifiez aussi l'état interne après l'opération et les cas limites de capacité.
+
 ## Erreurs fréquentes
 
 **Perdre le pointeur lors du redimensionnement**

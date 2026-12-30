@@ -1,0 +1,480 @@
+# Matplotlib : histogrammes, boîtes à moustaches et nuages de points
+
+## Objectifs pédagogiques
+
+- Expliquer la discrétisation d'une variable continue en classes et calculer le nombre de classes par les règles de Sturges, de Freedman Diaconis et automatique.
+- Distinguer effectifs, densité et aire normalisée dans un histogramme et interpréter l'impact du choix des bornes de classes.
+- Sélectionner le graphique adapté entre histogramme, diagramme en barres, camembert et boîte à moustaches selon la nature de la variable.
+- Calculer les cinq nombres de Tukey, l'écart interquartile et les limites de détection des valeurs aberrantes puis les représenter.
+- Construire des nuages de points lisibles avec transparence, couleur continue et tailles proportionnelles, et remédier à la surimpression par hexbin.
+- Annoter une carte de chaleur de corrélation et assembler une planche multipanneaux destinée à un rapport analytique.
+
+## Prérequis
+
+Ce chapitre suppose une maîtrise de Python, des tableaux NumPy et des DataFrames Pandas, ainsi que les bases de la bibliothèque Matplotlib : création d'une figure, gestion des axes, titres, légendes et sous graphiques, présentées dans « Matplotlib : figures, courbes et sous graphiques ». Les notions de moyenne, de médiane et de quartiles sont utilisées de façon intuitive et seront formalisées dans « Statistiques descriptives et indicateurs de dispersion ».
+
+## Histogrammes : discrétiser une variable continue
+
+Un histogramme représente la répartition d'une variable **continue** en découpant son intervalle de valeurs en classes contiguës appelées *bins*. Pour chaque classe, la hauteur de la barre compte le nombre d'observations (effectif) ou une densité. Contrairement à un diagramme en barres, les barres d'un histogramme se collent les unes aux autres : il n'existe pas d'espace entre deux classes puisque la variable peut prendre n'importe quelle valeur intermédiaire.
+
+Le choix du nombre de classes `k` conditionne entièrement le message perçu. Trop peu de classes écrasent les détails et peuvent masquer une distribution bimodale ; trop de classes produisent un aspect dentelé dominé par le bruit échantillonal. Trois règles usuelles servent de point de départ :
+
+| Règle | Formule | Comportement |
+| --- | --- | --- |
+| Sturges | `k = 1 + log2(n)` arrondi vers le haut | Simple, adaptée aux échantillons modestes et relativement réguliers |
+| Freedman Diaconis | largeur `h = 2 * IQR / n^(1/3)` | Robuste aux valeurs aberrantes grâce à l'écart interquartile |
+| NumPy automatique | `bins='auto'` | Retient le plus grand des effectifs proposés par Sturges et Freedman Diaconis |
+
+Avec `n = 1200` observations et un écart interquartile `IQR` d'environ `12`, la règle de Freedman Diaconis donne une largeur proche de `2 * 12 / 1200^(1/3)`, soit environ `2,26` unités, puis un nombre de classes égal à l'amplitude divisée par cette largeur. Le calcul ci dessous met en œuvre ces trois règles sur une population synthétique bimodale, c'est à dire formée de deux groupes de clients dont les temps de traitement se superposent partiellement.
+
+```python title="regles_bins.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+temps = np.concatenate([rng.normal(18, 4, 700), rng.normal(34, 5, 500)])
+n = temps.size
+q1, q3 = np.percentile(temps, [25, 75])
+iqr = q3 - q1
+
+k_sturges = int(np.ceil(1 + np.log2(n)))
+h_fd = 2 * iqr / (n ** (1 / 3))
+largeur = temps.max() - temps.min()
+k_fd = int(np.ceil(largeur / h_fd))
+k_auto = np.histogram_bin_edges(temps, bins='auto').size - 1
+
+print(f"Effectif : {n}, IQR : {iqr:.2f}, amplitude : {largeur:.2f}")
+print(f"Sturges : {k_sturges} classes")
+print(f"Freedman Diaconis : largeur {h_fd:.2f}, {k_fd} classes")
+print(f"NumPy auto : {k_auto} classes")
+
+fig, axes = plt.subplots(1, 3, figsize=(9, 4.5), sharey=True)
+for ax, bins, titre in zip(axes, [10, 45, k_fd],
+                           ["10 classes : lissage excessif",
+                            "45 classes : bruit échantillonal",
+                            f"Freedman Diaconis : {k_fd} classes"]):
+    ax.hist(temps, bins=bins, color='#6439ff', edgecolor='white', alpha=0.85)
+    ax.set_title(titre)
+    ax.set_xlabel("Temps de traitement en minutes")
+    ax.set_ylabel("Effectif")
+plt.tight_layout()
+plt.show()
+```
+
+La comparaison visuelle démontre un point essentiel : le nombre de classes ne change pas les données, mais il change la conclusion que le lecteur tire des données. Avec `10` classes, les deux sommets fusionnent en une seule bosse ; avec `45` classes, les fluctuations aléatoires deviennent aussi visibles que la structure réelle. La règle de Freedman Diaconis révèle ici les deux modes. Le paramètre `bins` accepte aussi une liste explicite de bornes, par exemple `bins=[0, 10, 20, 30, 40, 60]`, lorsque le métier impose des seuils. Le paramètre `range=(0, 60)` permet de borner l'affichage sans supprimer les observations hors bornes de l'histogramme calculé, ce qui doit être signalé au lecteur.
+
+### Effectifs contre densité
+
+Avec `density=False` (valeur par défaut), la hauteur d'une barre est un nombre d'observations et la somme des hauteurs vaut `n`. Avec `density=True`, les hauteurs sont divisées par `n` puis par la largeur de chaque classe : l'**aire totale** des barres vaut alors exactement `1`. Cette normalisation permet de superposer un histogramme et une densité théorique, ou de comparer deux échantillons de tailles différentes. Elle ne signifie pas que la hauteur d'une barre est directement un pourcentage : pour obtenir la part d'observations d'une classe, il faut multiplier la hauteur par la largeur de la classe.
+
+```python title="densite_superposition.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+avant = rng.normal(52, 9, 900)
+apres = rng.normal(46, 8, 700)
+bornes = np.arange(20, 86, 4)
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+axes[0].hist(avant, bins=bornes, density=True, alpha=0.6,
+             color='#4f75ff', edgecolor='white', label="Avant")
+axes[0].hist(apres, bins=bornes, density=True, alpha=0.6,
+             color='#00ccdd', edgecolor='white', label="Après")
+axes[0].axvline(np.mean(avant), color='#6439ff', linestyle='--', label="Moyenne avant")
+axes[0].axvline(np.median(avant), color='#6439ff', linestyle=':', label="Médiane avant")
+axes[0].set_title("Superposition de deux populations")
+axes[0].set_xlabel("Durée en minutes")
+axes[0].set_ylabel("Densité")
+axes[0].legend()
+
+axes[1].hist([avant, apres], bins=bornes, density=True, stacked=True,
+             color=['#6439ff', '#7cf5ff'], edgecolor='white', label=["Avant", "Après"])
+axes[1].set_title("Histogramme empilé")
+axes[1].set_xlabel("Durée en minutes")
+axes[1].set_ylabel("Densité")
+axes[1].legend()
+plt.tight_layout()
+plt.show()
+```
+
+`alpha=0.6` rend les deux distributions simultanément visibles dans la superposition, tandis que `stacked=True` additionne les effectifs (ou les densités) pour montrer la composition de la population totale. `ax.axvline` trace une référence verticale : la moyenne est sensible aux valeurs extrêmes, la médiane ne l'est pas, et leur écart renseigne immédiatement sur l'asymétrie de la distribution.
+
+## Diagrammes en barres et diagrammes circulaires
+
+Les diagrammes en barres s'appliquent à des **catégories discrètes** : régions, produits, canaux d'acquisition. Chaque barre correspond à une catégorie nommée et sa longueur encode une quantité. `ax.bar` dessine des barres verticales, `ax.barh` des barres horizontales ; le paramètre `width` fixe l'épaisseur relative (par défaut `0,8`) et `align` place la barre par rapport à sa coordonnée (`'center'` ou `'edge'`). Pour un classement, il faut trier les catégories par valeur décroissante avant le tracé : l'œil compare plus facilement des longueurs alignées que des hauteurs dans un ordre arbitraire. `ax.bar_label(bars, fmt='%.1f')` ajoute la valeur au-dessus ou au bout de chaque barre, ce qui évite de lire les graduations.
+
+Le diagramme circulaire `ax.pie` convient uniquement à une décomposition d'un tout en quelques parts bien distinctes. `autopct='%1.1f%%'` affiche les pourcentages, `startangle=90` fixe l'orientation de départ et `explode` détache légèrement une part (par exemple `0.04`). Son défaut majeur est perceptif : l'être humain compare mal les angles et les surfaces, en particulier lorsque deux parts sont proches. Un diagramme en barres horizontales reste plus précis et plus accessible dès qu'il y a plus de cinq catégories ou des parts voisines. Les effets 3D, qui déforment les angles et les longueurs, doivent être proscrits dans un rapport professionnel.
+
+```python title="categories.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+regions = ["Dakar", "Abidjan", "Casablanca", "Nairobi", "Lagos"]
+ca = np.array([128.4, 96.2, 84.7, 61.5, 53.9])
+ordre = np.argsort(ca)
+palette = ['#6439ff', '#4f75ff', '#00ccdd', '#7cf5ff', '#b8a9ff']
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+bars = axes[0].barh([regions[i] for i in ordre], ca[ordre], color='#6439ff')
+axes[0].bar_label(bars, fmt='%.1f', padding=3)
+axes[0].set_title("Chiffre d'affaires par région, tri décroissant")
+axes[0].set_xlabel("Chiffre d'affaires en millions")
+
+explode = [0.05, 0, 0, 0, 0]
+axes[1].pie(ca, labels=regions, colors=palette, autopct='%1.1f%%',
+            startangle=90, explode=explode)
+axes[1].set_title("Répartition du chiffre d'affaires")
+plt.tight_layout()
+plt.show()
+```
+
+## Boîtes à moustaches et cinq nombres de Tukey
+
+La boîte à moustaches résume une distribution par **cinq nombres récapitulatifs** : le minimum non aberrant, le premier quartile `Q1` (25 % des observations en dessous), la médiane `Q2`, le troisième quartile `Q3` et le maximum non aberrant. L'écart interquartile `IQR` vaut `Q3` moins `Q1` et mesure la dispersion du cœur de la distribution. La règle de Tukey déclare aberrant tout point situé sous Q1 moins 1,5 fois IQR ou au-dessus de Q3 plus 1,5 fois IQR ; les moustaches s'arrêtent à la dernière observation dans ces limites, et les points hors limites sont dessinés séparément (`fliers`).
+
+Avec `patch_artist=True`, les boîtes sont des patchs que l'on colore via `box['boxes']` puis `patch.set_facecolor(...)`. Depuis Matplotlib 3.10, le paramètre des étiquettes de catégories s'appelle `tick_labels` : l'ancien nom `labels` est renommé et doit être abandonné pour éviter toute erreur. `notch=True` ajoute une encoche autour de la médiane qui représente approximativement son intervalle de confiance ; deux encoches qui ne se chevauchent pas suggèrent une différence de médianes.
+
+```python title="boxplots_tukey.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+dakar = rng.normal(38, 6, 400)
+abidjan = rng.normal(42, 9, 400)
+nairobi = np.concatenate([rng.normal(40, 5, 390), rng.integers(75, 105, 10)])
+
+q1, med, q3 = np.percentile(dakar, [25, 50, 75])
+iqr = q3 - q1
+inf, sup = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+aberrants = np.sum((dakar < inf) | (dakar > sup))
+print(f"Dakar : Q1 {q1:.2f}, médiane {med:.2f}, Q3 {q3:.2f}")
+print(f"IQR {iqr:.2f}, bornes [{inf:.2f}, {sup:.2f}], aberrants {aberrants}")
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+bp = axes[0].boxplot([dakar, abidjan, nairobi], patch_artist=True,
+                     tick_labels=["Dakar", "Abidjan", "Nairobi"], notch=True)
+for box, couleur in zip(bp['boxes'], ['#6439ff', '#4f75ff', '#00ccdd']):
+    box.set_facecolor(couleur)
+    box.set_alpha(0.7)
+for mediane in bp['medians']:
+    mediane.set_color('#ffffff')
+axes[0].set_title("Comparaison des trois sites, encoche sur la médiane")
+axes[0].set_ylabel("Durée de traitement en minutes")
+
+axes[1].hist(dakar, bins=25, color='#6439ff', edgecolor='white', alpha=0.8, density=True)
+axes[1].axvline(med, color='#00ccdd', linewidth=2, label="Médiane")
+axes[1].axvline(q1, color='#4f75ff', linestyle='--', label="Q1 et Q3")
+axes[1].axvline(q3, color='#4f75ff', linestyle='--')
+axes[1].set_title("Le même échantillon vu par l'histogramme")
+axes[1].set_xlabel("Durée de traitement en minutes")
+axes[1].set_ylabel("Densité")
+axes[1].legend()
+plt.tight_layout()
+plt.show()
+```
+
+L'histogramme excelle pour révéler la forme globale, les modes et les asymétries ; la boîte à moustaches excelle pour comparer plusieurs groupes côte à côte et repérer les valeurs aberrantes sans être perturbée par elles. Un boxplot ne montre cependant jamais si une distribution est bimodale : les deux panels ci dessus portent sur les mêmes données de Dakar et illustrent cette complémentarité.
+
+## Nuages de points, couleur continue et surimpression
+
+Le nuage de points `ax.scatter(x, y)` expose la relation entre deux variables quantitatives : direction, forme, présence de groupes et valeurs atypiques. Lorsque l'effectif dépasse quelques milliers de points, les marques se recouvrent et forment une tache opaque : c'est la **surimpression** (*overplotting*). Trois leviers la combattent : réduire `alpha` (par exemple `0,15`), réduire la taille `s`, ou agréger l'espace en tuiles hexagonales avec `ax.hexbin(x, y, gridsize=30)`.
+
+La couleur continue s'obtient avec `c=valeurs` suivie de `plt.colorbar(sc, label=...)`. Le choix de la colormap relève de la rigueur scientifique : `viridis` et `cividis` possèdent une luminosité monotone et restent lisibles pour les personnes daltoniennes, `plasma` offre un contraste élevé, tandis que `coolwarm` est une palette divergente réservée aux écarts signés autour d'un centre. Le paramètre `s` contrôle une **aire** en points au carré, pas un rayon : pour que l'aire visuelle soit proportionnelle à une quantité `v`, on écrit directement `s = echelle * v / v.max()` ; pour que le rayon perçu soit proportionnel, il faut passer par la racine carrée.
+
+```python title="nuages_denses.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+n = 20000
+surface = rng.uniform(35, 160, n)
+prix = 900 * surface + rng.normal(0, 14000, n) + 0.8 * surface ** 2
+score = rng.uniform(0, 100, n)
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+sc = axes[0].scatter(surface, prix, c=score, cmap='viridis', s=8, alpha=0.25)
+axes[0].set_title("Nuage de 20 000 points avec transparence")
+axes[0].set_xlabel("Surface en mètres carrés")
+axes[0].set_ylabel("Prix estimé")
+plt.colorbar(sc, ax=axes[0], label="Score de qualité")
+
+hb = axes[1].hexbin(surface, prix, gridsize=30, cmap='plasma', mincnt=1)
+axes[1].set_title("Agrégation hexbin, 30 colonnes")
+axes[1].set_xlabel("Surface en mètres carrés")
+axes[1].set_ylabel("Prix estimé")
+plt.colorbar(hb, ax=axes[1], label="Nombre de points")
+plt.tight_layout()
+plt.show()
+```
+
+`mincnt=1` évite d'afficher les cellules vides. Si une troisième variable doit être encodée par la taille, il convient de normaliser `s` et d'ajouter une légende explicite des tailles, sans jamais dépasser trois canaux visuels simultanés sur un même panneau.
+
+## Cartes de chaleur et matrices de corrélation
+
+Une carte de chaleur encode une valeur numérique par la couleur de chaque cellule. Pour une matrice de corrélation, la palette divergente `coolwarm` place le bleu sur les corrélations négatives, le rouge sur les corrélations positives et le blanc autour de zéro ; fixer `vmin` à moins 1 et `vmax` à 1 rend les couleurs comparables d'une figure à l'autre. L'annotation de chaque coefficient dans sa cellule transforme l'image en outil de lecture précis. La couleur du texte doit s'adapter au fond : du blanc sur les cellules fortement colorées, du noir sur les cellules proches de zéro.
+
+```python title="carte_chaleur.py"
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_diabetes
+
+data = load_diabetes()
+colonnes = ["âge", "indice masse", "pression", "glucose", "insuline", "proteines"]
+df = pd.DataFrame(data.data[:, :6], columns=colonnes)
+corr = df.corr()
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+im = ax.imshow(corr, cmap='coolwarm', vmin=-1, vmax=1)
+ax.set_xticks(range(len(colonnes)), colonnes, rotation=35, ha='right')
+ax.set_yticks(range(len(colonnes)), colonnes)
+for i in range(len(colonnes)):
+    for j in range(len(colonnes)):
+        valeur = corr.iloc[i, j]
+        couleur_texte = 'white' if abs(valeur) > 0.45 else '#111111'
+        ax.text(j, i, f"{valeur:.2f}", ha='center', va='center',
+                color=couleur_texte, fontsize=9)
+ax.set_title("Matrice de corrélation de six mesures cliniques")
+plt.colorbar(im, ax=ax, label="Coefficient de Pearson")
+plt.tight_layout()
+plt.show()
+```
+
+`pcolormesh` est une alternative à `imshow` lorsque les axes représentent des intervalles de largeurs inégales. Dans les deux cas, l'annotation systématique des valeurs évite de deviner un coefficient à partir d'une nuance de couleur.
+
+## Planche multipanneaux pour un rapport visuel
+
+Un rapport analytique gagne en lisibilité lorsque les graphiques complémentaires sont réunis dans une planche unique avec une mise en page cohérente. La figure suivante assemble quatre vues d'un même jeu de données : répartition, comparaison par groupe, relation entre deux mesures et classement par catégorie. `plt.subplots(2, 2)` partage la gestion des axes, `plt.tight_layout()` élimine les chevauchements d'étiquettes et `plt.show()` déclenche le rendu final.
+
+```python title="planche_synthese.py"
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+villes = ["Dakar", "Abidjan", "Casablanca", "Nairobi"]
+df = pd.DataFrame({
+    "ville": rng.choice(villes, 800),
+    "delai": rng.gamma(3, 6, 800),
+    "satisfaction": rng.normal(72, 10, 800),
+})
+df["satisfaction"] = df["satisfaction"].clip(20, 100)
+moyennes = df.groupby("ville")["delai"].mean().sort_values()
+
+fig, axes = plt.subplots(2, 2, figsize=(9, 5))
+axes[0, 0].hist(df["delai"], bins=30, color='#6439ff', edgecolor='white')
+axes[0, 0].set_title("Distribution des délais")
+axes[0, 0].set_xlabel("Délai en minutes")
+
+bp = axes[0, 1].boxplot([df.loc[df["ville"] == v, "delai"] for v in villes],
+                        patch_artist=True, tick_labels=villes)
+for box, couleur in zip(bp['boxes'], ['#6439ff', '#4f75ff', '#00ccdd', '#7cf5ff']):
+    box.set_facecolor(couleur)
+    box.set_alpha(0.75)
+axes[0, 1].set_title("Délais par ville")
+axes[0, 1].set_ylabel("Délai en minutes")
+
+axes[1, 0].scatter(df["delai"], df["satisfaction"], c='#4f75ff', alpha=0.45, s=14)
+axes[1, 0].set_title("Délai et satisfaction")
+axes[1, 0].set_xlabel("Délai en minutes")
+axes[1, 0].set_ylabel("Satisfaction sur 100")
+
+bars = axes[1, 1].barh(moyennes.index, moyennes.values, color='#00ccdd')
+axes[1, 1].bar_label(bars, fmt='%.1f', padding=3)
+axes[1, 1].set_title("Délai moyen par ville")
+axes[1, 1].set_xlabel("Minutes")
+plt.tight_layout()
+plt.show()
+```
+
+## Pièges classiques et bonnes pratiques
+
+- Confondre densité et probabilité : avec `density=True`, seule l'**aire** d'une classe représente une probabilité, pas la hauteur de la barre.
+- Laisser Matplotlib choisir `bins` sans vérification : la valeur par défaut `10` peut masquer une bimodalité ou amplifier le bruit ; comparer au moins deux largeurs avant de conclure.
+- Utiliser un camembert pour comparer des parts proches ou nombreuses : une barre horizontale triée est plus fidèle et plus lisible.
+- Oublier `alpha` sur un nuage de plusieurs milliers de points : la densité réelle devient invisible sous une masse opaque.
+- Employer l'ancien paramètre `labels` de `boxplot` au lieu de `tick_labels` avec Matplotlib 3.10, ou dessiner des effets 3D qui faussent les proportions.
+- Interpréter une corrélation visible sur une carte de chaleur comme une causalité : la corrélation mesure une association linéaire, rien de plus.
+
+<Callout type="warn">
+Ne tracez jamais un histogramme de densité avec `density=True` puis ne lisez pas la hauteur d'une barre comme un pourcentage. Pour une classe de largeur 5 et de hauteur 0,04, la part d'observations vaut 0,20, soit 20 %, et non 4 %.
+</Callout>
+
+<Callout type="tip">
+Fixez systématiquement une graine avec `np.random.default_rng(42)` et une palette cohérente (violet `#6439ff`, bleu `#4f75ff`, cyan `#00ccdd`) pour que vos figures soient reproductibles et reconnaissables d'un chapitre à l'autre.
+</Callout>
+
+## Résumé du chapitre
+
+| Méthode ou paramètre | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `ax.hist` | Compte les observations par classes | `ax.hist(x, bins=30, density=True)` |
+| `bins` | Nombre de classes ou bornes explicites | `bins='auto'` |
+| `density` | Normalise l'aire totale à 1 | `density=True` |
+| `ax.bar_label` | Annote la valeur de chaque barre | `ax.bar_label(bars, fmt='%.1f')` |
+| `ax.pie` | Décompose un tout en parts | `ax.pie(v, autopct='%1.1f%%')` |
+| `ax.boxplot` | Résume par les cinq nombres de Tukey | `ax.boxplot(groupes, tick_labels=noms)` |
+| `ax.axvline` | Trace une référence verticale | `ax.axvline(mediane, linestyle='--')` |
+| `ax.scatter` | Relie deux variables quantitatives | `ax.scatter(x, y, c=z, alpha=0.3)` |
+| `ax.hexbin` | Agrège un nuage très dense | `ax.hexbin(x, y, gridsize=30)` |
+| `ax.imshow` | Affiche une matrice de valeurs | `ax.imshow(corr, cmap='coolwarm')` |
+
+Points essentiels à retenir :
+
+- Le nombre de classes d'un histogramme construit le message visuel : Sturges, Freedman Diaconis et `bins='auto'` donnent des repères, jamais une vérité absolue.
+- Effectifs, densité et aire normalisée répondent à des questions différentes ; seule l'aire d'un histogramme de densité vaut probabilité.
+- La boîte à moustaches résume et compare robustement ; l'histogramme révèle la forme fine ; le nuage de points révèle les relations entre variables.
+- La transparence, les palettes perceptuellement uniformes et les annotations protègent le lecteur contre la surimpression et l'ambigüité.
+
+Le livrable de ce chapitre est un **Rapport visuel de distribution**. À l'issue de ce module, vous savez choisir le graphique juste, calibrer ses classes et ses couleurs, détecter les valeurs aberrantes et assembler une planche multipanneaux interprétable sans effort.
+
+## Exercices d'application
+
+<Exercise n="1" title="Histogramme calibré d'un délai de livraison" level="Échauffement">
+
+Une équipe logistique relève 1500 délais de livraison simulés par une loi gamma de forme 2,5 et d'échelle 8 minutes. Calculez le nombre de classes recommandé par Sturges et la largeur de classe de Freedman Diaconis, puis tracez deux histogrammes de densité côte à côte : celui de Sturges et celui de Freedman Diaconis. Ajoutez sur chacun une ligne verticale pour la moyenne et la médiane, et commentez l'asymétrie observée.
+
+</Exercise>
+
+<Solution>
+
+La règle de Sturges dépend uniquement de `n`, tandis que Freedman Diaconis utilise l'écart interquartile, plus robuste en présence d'une queue longue. La moyenne dépasse la médiane lorsque la distribution possède une queue à droite, ce que l'on vérifie par le décalage des deux lignes verticales.
+
+```python title="correction_1.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+delais = rng.gamma(2.5, 8, 1500)
+n = delais.size
+q1, med, q3 = np.percentile(delais, [25, 50, 75])
+iqr = q3 - q1
+k_sturges = int(np.ceil(1 + np.log2(n)))
+h_fd = 2 * iqr / (n ** (1 / 3))
+k_fd = int(np.ceil((delais.max() - delais.min()) / h_fd))
+moy = delais.mean()
+print(f"Sturges : {k_sturges} classes")
+print(f"Freedman Diaconis : largeur {h_fd:.2f}, {k_fd} classes")
+print(f"Moyenne {moy:.2f}, médiane {med:.2f}")
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+for ax, k, titre in zip(axes, [k_sturges, k_fd],
+                        ["Règle de Sturges", "Règle de Freedman Diaconis"]):
+    ax.hist(delais, bins=k, density=True, color='#6439ff', edgecolor='white')
+    ax.axvline(moy, color='#00ccdd', linewidth=2, label="Moyenne")
+    ax.axvline(med, color='#4f75ff', linestyle='--', label="Médiane")
+    ax.set_title(titre)
+    ax.set_xlabel("Délai en minutes")
+    ax.set_ylabel("Densité")
+    ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+La moyenne est supérieure à la médiane : la queue à droite tire la moyenne vers les délais longs sans déplacer la médiane.
+</Solution>
+
+<Exercise n="2" title="Détection des aberrants par boîte à moustaches" level="Application">
+
+Trois centres d'appels affichent des durées de traitement moyennes proches mais des dispersions différentes. Générez trois groupes de 500 durées, injectez 12 valeurs aberrantes dans le troisième groupe, calculez les bornes de Tukey pour chaque groupe, affichez le nombre de points hors bornes et dessinez les trois boîtes côte à côte avec `patch_artist=True` et `notch=True`.
+
+</Exercise>
+
+<Solution>
+
+Pour chaque groupe, on calcule `Q1`, `Q3`, l'écart interquartile puis les bornes `Q1 moins 1,5 fois IQR` et `Q3 plus 1,5 fois IQR`. Le comptage des points hors bornes vérifie que la règle de Tukey retrouve bien les valeurs injectées, sans supposer de loi normale.
+
+```python title="correction_2.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+centres = {
+    "Nord": rng.normal(30, 4, 500),
+    "Sud": rng.normal(31, 7, 500),
+    "Est": np.concatenate([rng.normal(29, 5, 488), rng.uniform(65, 95, 12)]),
+}
+noms = list(centres.keys())
+for nom in noms:
+    x = centres[nom]
+    q1, q3 = np.percentile(x, [25, 75])
+    iqr = q3 - q1
+    inf, sup = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    hors = int(np.sum((x < inf) | (x > sup)))
+    print(f"{nom} : IQR {iqr:.2f}, bornes [{inf:.2f}, {sup:.2f}], hors bornes {hors}")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+bp = ax.boxplot([centres[n] for n in noms], patch_artist=True,
+                tick_labels=noms, notch=True)
+for box, couleur in zip(bp['boxes'], ['#6439ff', '#4f75ff', '#00ccdd']):
+    box.set_facecolor(couleur)
+    box.set_alpha(0.7)
+ax.set_title("Durée de traitement par centre, règle de Tukey")
+ax.set_ylabel("Minutes")
+plt.tight_layout()
+plt.show()
+```
+
+Le centre Est présente des fliers nombreux alors que ses boîtes restent comparables : la règle de Tukey isole les valeurs aberrantes sans laisser leur amplitude écraser l'échelle du graphique.
+</Solution>
+
+<Exercise n="3" title="Tableau de bord visuel d'un parc immobilier" level="Approfondissement">
+
+À partir de 6000 biens simulés (surface, prix, âge, score énergétique, quartier), construisez une planche 2 par 2 comportant un histogramme de densité du prix avec `bins='auto'`, une boîte à moustaches du prix par quartier, un nuage de points surface contre prix coloré par score énergétique avec barre de couleurs, et un diagramme en barres horizontales du prix moyen par quartier trié décroissant avec étiquettes de valeurs. Toutes les figures porteront un titre, des labels et une palette LWY cohérente.
+
+</Exercise>
+
+<Solution>
+
+On génère un DataFrame reproductible, puis chaque panneau répond à une question distincte : forme de la distribution, comparaison robuste entre groupes, Relation bivariée avec troisième variable et classement chiffré. La transparence du nuage compense l'effectif de 6000 points.
+
+```python title="correction_3.py"
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+quartiers = ["Centre", "Rive", "Nord", "Sud"]
+n = 6000
+surface = rng.uniform(35, 170, n)
+age = rng.integers(1, 45, n)
+score = rng.uniform(10, 100, n)
+prix = 800 * surface - 1200 * age + 250 * score + rng.normal(0, 9000, n)
+df = pd.DataFrame({
+    "quartier": rng.choice(quartiers, n),
+    "surface": surface, "age": age, "score": score, "prix": prix,
+})
+ordre = df.groupby("quartier")["prix"].mean().sort_values()
+
+fig, axes = plt.subplots(2, 2, figsize=(9, 5))
+axes[0, 0].hist(df["prix"], bins='auto', density=True,
+                color='#6439ff', edgecolor='white')
+axes[0, 0].set_title("Densité du prix")
+axes[0, 0].set_xlabel("Prix")
+
+groupes = [df.loc[df["quartier"] == q, "prix"] for q in quartiers]
+bp = axes[0, 1].boxplot(groupes, patch_artist=True, tick_labels=quartiers)
+for box, couleur in zip(bp['boxes'], ['#6439ff', '#4f75ff', '#00ccdd', '#7cf5ff']):
+    box.set_facecolor(couleur)
+    box.set_alpha(0.75)
+axes[0, 1].set_title("Prix par quartier")
+axes[0, 1].set_ylabel("Prix")
+
+sc = axes[1, 0].scatter(df["surface"], df["prix"], c=df["score"],
+                        cmap='viridis', s=6, alpha=0.25)
+axes[1, 0].set_title("Surface et prix selon le score énergétique")
+axes[1, 0].set_xlabel("Surface en mètres carrés")
+axes[1, 0].set_ylabel("Prix")
+plt.colorbar(sc, ax=axes[1, 0], label="Score énergétique")
+
+bars = axes[1, 1].barh(ordre.index, ordre.values, color='#00ccdd')
+axes[1, 1].bar_label(bars, fmt='%.0f', padding=3)
+axes[1, 1].set_title("Prix moyen par quartier")
+axes[1, 1].set_xlabel("Prix moyen")
+plt.tight_layout()
+plt.show()
+```
+
+Cette planche constitue un livrable directement présentable : chaque panneau porte une question métier et les échelles restent cohérentes d'un panneau à l'autre.
+</Solution>

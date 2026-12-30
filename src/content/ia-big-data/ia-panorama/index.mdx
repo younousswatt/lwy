@@ -1,0 +1,385 @@
+# Panorama de l'IA, du Machine Learning et du Big Data
+
+## Objectifs pédagogiques
+
+- Expliquer les grandes étapes historiques de l'intelligence artificielle, des origines théoriques jusqu'à l'IA générative.
+- Distinguer précisément intelligence artificielle, machine learning et deep learning, et décrire leur relation d'inclusion.
+- Justifier l'usage d'un modèle appris face à un jeu de règles codées à la main sur un exemple concret.
+- Comparer les quatre paradigmes d'apprentissage et associer chacun à des cas d'usage métier pertinents.
+- Décrire les six phases du cycle de vie CRISP DM et la place du Big Data dans la réussite d'un projet.
+- Identifier les métiers de l'écosystème data et les risques éthiques liés aux modèles, en particulier les biais d'échantillonnage.
+- Se situer dans le parcours de 44 chapitres et adopter une méthode de pratique régulière.
+
+## Prérequis
+
+Aucun prérequis technique avancé n'est exigé pour ce premier chapitre. Une maîtrise de base de la syntaxe Python (variables, boucles, fonctions, listes et dictionnaires) suffit pour lire les exemples. Les notions de NumPy, de Pandas, de modélisation statistique et de calcul distribué seront introduites progressivement dans les chapitres intitulés NumPy : création et structure des tableaux, NumPy : indexation, découpage et masques, NumPy : vectorisation, broadcasting et algèbre linéaire, puis dans les modules consacrés aux données massives et à l'apprentissage automatique.
+
+## Des origines de l'IA à l'ère des données massives
+
+L'histoire de l'intelligence artificielle est jalonnée d'enthousiasmes et de désillusions. En 1950, Alan Turing propose un test d'imitation : un évaluateur dialogue par écrit avec un interlocuteur humain et une machine sans savoir lequel est lequel, et juge si la machine parvient à soutenir la conversation de façon indiscernable. Ce test déplace la question de la définition de la pensée vers un critère opérationnel observable.
+
+En 1956, la conférence de Dartmouth réunit des chercheurs en logique, en cybernétique et en théorie de la calculabilité. Le terme intelligence artificielle y est forgé pour désigner la construction de machines capables de reproduire des aspects du raisonnement humain. Les premières décennies privilégient la programmation symbolique : on formalise des connaissances en règles logiques et on construit des moteurs d'inférence capables de manipuler des symboles.
+
+Deux périodes de désenchantement, communément appelées les hivers de l'IA, ralentissent les financements et la recherche. La première, à la fin des années 1970, suit les limites des systèmes trop dépendants de connaissances artisanales et les déceptions autour de la traduction automatique. La seconde, au début des années 1990, accompagne l'effondrement du marché des machines dédiées à l'IA symbolique et la concurrence de méthodes statistiques plus modestes mais plus fiables.
+
+Les années 1980 voient pourtant le succès commercial des systèmes experts. Un système expert capitalise le savoir d'un spécialiste humain dans une base de règles, par exemple pour diagnostiquer une panne industrielle ou conseiller une configuration matérielle. Son point fort est la traçabilité de son raisonnement ; sa faiblesse est la fragilité face à des situations non prévues par les règles et le coût de maintenance de la base de connaissances.
+
+Le tournant des années 2010 réunit trois facteurs : la disponibilité de jeux de données massifs et étiquetés, la puissance de calcul des processeurs graphiques initialement conçus pour le rendu vidéo, et l'amélioration d'algorithmes d'apprentissage profond entraînés par rétropropagation. Le deep learning surpasse alors les méthodes classiques en vision par ordinateur, en reconnaissance vocale et en traitement du langage. La décennie suivante consacre l'IA générative, capable de produire du texte, des images, du code ou de l'audio à partir d'un prompt, avec des modèles de très grande taille entraînés sur des corpus considérables.
+
+| Période | Fait marquant | Conséquence durable |
+| --- | --- | --- |
+| 1950 | Test de Turing | Définition opérationnelle du comportement intelligent |
+| 1956 | Conférence de Dartmouth | Naissance du terme intelligence artificielle |
+| Années 1970 et 1990 | Deux hivers de l'IA | Prudence sur les promesses et retour aux données |
+| Années 1980 | Systèmes experts | Industrialisation des règles métier et explicabilité |
+| Années 2010 | Données massives et GPU | Essor du deep learning et des benchmarks |
+| Années 2020 | IA générative | Modèles flexibles, agents et nouveaux risques de fiabilité |
+
+## Intelligence artificielle, machine learning et deep learning
+
+Ces trois termes sont souvent employés comme des synonymes, ce qui entretient une confusion préjudiciable lors d'un entretien ou d'une revue de conception. Ils forment en réalité des ensembles emboîtés : le deep learning est une sous famille du machine learning, et le machine learning est une sous famille de l'intelligence artificielle.
+
+L'intelligence artificielle désigne le domaine général des techniques qui permettent à une machine d'effectuer des tâches associées à l'intelligence humaine : percevoir, raisonner, planifier, comprendre un langage ou résoudre un problème. Elle englobe aussi bien un algorithme de recherche dans un graphe, un planificateur symbolique qu'un réseau de neurones.
+
+Le machine learning, ou apprentissage automatique, est une approche de l'IA dans laquelle le comportement du programme n'est pas entièrement écrit par le développeur : le modèle est estimé à partir de données d'exemple. Au lieu de spécifier comment distinguer un courriel légitime d'un pourriel, on fournit des milliers de messages étiquetés et un algorithme découvre les régularités statistiques qui séparent les deux classes.
+
+Le deep learning repose sur des réseaux de neurones artificiels empilant plusieurs couches de transformations non linéaires. Chaque couche construit une représentation plus abstraite de l'entrée : des pixels vers des contours, des contours vers des formes, des formes vers des objets. Cette hiérarchie de représentations apprises rend possible la manipulation de données brutes complexes sans ingénierie manuelle exhaustive.
+
+| Notion | Périmètre | Ce qui est appris | Exemple typique |
+| --- | --- | --- | --- |
+| Intelligence artificielle | Domaine le plus large | Règles, stratégies ou représentations | Planificateur de tournées, assistant virtuel |
+| Machine learning | Sous ensemble de l'IA | Paramètres d'un modèle à partir de données | Détection de fraude par régression logistique |
+| Deep learning | Sous ensemble du ML | Représentations multicouches et poids | Reconnaissance d'objets par réseau convolutionnel |
+
+Pourquoi préférer un modèle appris à des règles écrites à la main ? Prenons la reconnaissance de chiffres manuscrits. Une approche symbolique exigerait de décrire explicitement la forme d'un sept barré ou d'un huit selon l'épaisseur du trait, la position du point de départ et l'inclinaison. La variabilité humaine rend cette tâche ingérable. Un modèle appris ajuste des paramètres sur des milliers d'exemples et generalizes aux variations jamais vues. Une règle reste toutefois utile lorsque le domaine est stable, peu nombreux et soumis à une obligation de conformité stricte : un seuil réglementaire de validation doit rester auditable et ne pas dépendre d'un entraînement opaque.
+
+```python title="regles_ou_apprentissage.py"
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score
+from sklearn.model_selection import train_test_split
+
+rng = np.random.default_rng(42)
+n = 600
+revision = rng.uniform(1, 10, n)
+sommeil = rng.uniform(4, 9, n)
+score = 0.55 * revision + 0.45 * sommeil - 6.2 + rng.normal(0, 0.8, n)
+y = (score > 0).astype(int)
+X = np.column_stack([revision, sommeil])
+
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42)
+modele = LogisticRegression(random_state=42)
+modele.fit(X_train, y_train)
+prediction = modele.predict(X_test)
+regle = ((X_test[:, 0] >= 6.5) & (X_test[:, 1] >= 6.5)).astype(int)
+
+print(f"Taux de réussite dans l'échantillon : {y.mean():.3f}")
+print(f"Exactitude de la règle explicite : {accuracy_score(y_test, regle):.3f}")
+print(f"Exactitude du modèle appris : {accuracy_score(y_test, prediction):.3f}")
+print(f"Coefficients appris : {np.round(modele.coef_[0], 3)}")
+```
+
+La règle explicite impose un compromis rigide entre deux variables, alors que le modèle appris pondère automatiquement leur contribution et généralise aux combinaisons intermédiaires, par exemple en compensant un sommeil plus court par davantage de révision. Les chapitres suivants formaliseront la régression logistique et le calcul de cette pondération.
+
+## Les quatre paradigmes d'apprentissage
+
+Un paradigme d'apprentissage définit la nature des informations disponibles pendant l'entraînement et l'objectif que le modèle optimise. Le choix du paradigme précède toujours le choix de l'algorithme : un mauvais cadrage ne se corrige pas en changeant de bibliothèque.
+
+En apprentissage supervisé, chaque observation dispose d'une étiquette connue, appelée cible ou variable à prédire. Si la cible est discrète, il s'agit de classification ; si elle est continue, il s'agit de régression. Le modèle apprend une fonction qui associe les caractéristiques d'entrée à la cible, puis on mesure sa capacité à généraliser sur des données jamais vues.
+
+En apprentissage non supervisé, aucune étiquette n'est fournie. L'algorithme cherche une structure intrinsèque : regrouper des observations proches (clustering), réduire le nombre de dimensions tout en préservant l'information (réduction de dimension), ou détecter des valeurs atypiques. L'évaluation est plus délicate car il n'existe pas de réponse de référence unique.
+
+En apprentissage semi supervisé, une petite fraction des données est étiquetée et une grande fraction ne l'est pas. Cette configuration reflète la réalité de nombreux projets : annoter des milliers d'images coûte cher, alors que les images non annotées abondent. Des techniques telles que l'auto entraînement ou les modèles génératifs exploitent la structure des données non étiquetées pour améliorer la décision.
+
+En apprentissage par renforcement, un agent interagit avec un environnement. À chaque étape, il observe un état, choisit une action et reçoit une récompense numérique ainsi que l'état suivant. Son objectif n'est pas de reproduire une étiquette mais de maximiser la récompense cumulée sur le long terme, ce qui impose d'arbitrer entre exploration et exploitation.
+
+| Paradigme | Données disponibles | Objectif | Trois exemples métier |
+| --- | --- | --- | --- |
+| Supervisé | Entrées et étiquettes connues | Prédire une classe ou une valeur | Détection de fraude, estimation de prix immobilier, tri de tickets support |
+| Non supervisé | Entrées sans étiquette | Révéler des groupes ou des axes latents | Segmentation clients, réduction de dimension pour visualisation, détection d'anomalies réseau |
+| Semi supervisé | Peu d'étiquettes, beaucoup de données brutes | Tirer parti du volume non annoté | Classification de documents médicaux, étiquetage de captations vidéo, catégorisation de produits |
+| Par renforcement | États, actions et récompenses | Maximiser le gain cumulé | Optimisation de tournées dynamiques, pilotage de stock, personnalisation de recommandations séquentielles |
+
+L'exemple suivant illustre le paradigme non supervisé : les étiquettes sont volontairement écartées et l'algorithme doit retrouver trois regroupements dans un nuage de points synthétique.
+
+```python title="groupement_sans_etiquettes.py"
+import numpy as np
+from sklearn.cluster import KMeans
+from sklearn.datasets import make_blobs
+
+X, _ = make_blobs(n_samples=300, centers=3, cluster_std=0.8, random_state=42)
+modele = KMeans(n_clusters=3, n_init=10, random_state=42)
+labels = modele.fit_predict(X)
+
+print(f"Forme des données : {X.shape}")
+print(f"Effectifs des groupes : {np.bincount(labels)}")
+print(f"Centres estimés :")
+print(np.round(modele.cluster_centers_, 2))
+```
+
+La qualité d'un regroupement se juge ensuite au regard de l'usage métier : deux centres bien séparés statistiquement ne correspondent pas forcément à deux segments exploitables commercialement.
+
+## Le cycle de vie d'un projet data avec CRISP DM
+
+La méthode CRISP DM (Cross Industry Standard Process for Data Mining) structure un projet data en six phases qui s'enchaînent et se répètent. Dans la pratique, les retours en arrière sont la règle : une difficulté de modélisation révèle souvent un défaut de compréhension métier ou de préparation des données.
+
+- Compréhension métier : clarifier l'objectif opérationnel, les parties prenantes, les critères de réussite et les contraintes réglementaires. Une question vague comme « améliorer la satisfaction » doit devenir « réduire de 15 % le délai de traitement des réclamations ».
+- Compréhension des données : inventorier les sources, examiner le schéma, les formats, la fraîcheur, les valeurs manquantes et la distribution des variables. Cette phase produit un profil de données et un diagnostic de qualité.
+- Préparation des données : nettoyer, corriger, joindre, agréger, encoder et construire les variables utiles. Le résultat est un jeu de données analytique versionné, distinct des données brutes conservées intactes.
+- Modélisation : choisir les algorithmes candidats, séparer les jeux d'entraînement, de validation et de test, régler les hyperparamètres et documenter les essais.
+- Évaluation : confronter les résultats aux objectifs métier, vérifier la stabilité dans le temps, analyser les erreurs par segment et estimer le gain réel avant tout déploiement.
+- Déploiement : mettre le modèle à disposition d'une application ou d'un processus, superviser ses performances, détecter la dérive des données et prévoir un réentraînement périodique.
+
+Un livrable central de ce cycle est le cahier d'expérimentation : il consigne chaque hypothèse, chaque version de données et chaque métrique afin qu'un collègue puisse reproduire le résultat six mois plus tard. Le chapitre sur l'environnement de travail posera les bases de cette reproductibilité avec les environnements virtuels et les notebooks Jupyter.
+
+## Big Data, métiers et responsabilité
+
+Le Big Data désigne des jeux de données dont le volume, la variété et la vélocité dépassent la capacité d'un seul ordinateur ou d'un traitement séquentiel classique. On ajoute souvent une quatrième dimension, la véracité, pour souligner que la fiabilité et la provenance des données deviennent des enjeux techniques à part entière. Le calcul distribué, avec des frameworks tels que Hadoop et Spark, répartit le stockage et le traitement sur un ensemble de machines.
+
+Le lien entre Big Data et IA est puissant mais nuancé. Pour un modèle dont la capacité est suffisante, davantage d'exemples variés réduit généralement l'écart entre performance d'entraînement et performance sur données nouvelles : la généralisation s'améliore. Toutefois, accumuler des données ne compense jamais un biais systématique de collecte, des étiquettes erronées ou des variables qui fuient la cible. Le coût de stockage, le temps de calcul, la facture cloud et l'empreinte énergétique croissent également avec le volume. La bonne question n'est donc pas « combien de données » mais « quelles données, collectées comment, et pour quel usage ».
+
+```python title="biais_echantillonnage.py"
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(7)
+n = 4000
+groupe = rng.choice(["A", "B"], size=n)
+competence = rng.normal(0, 1, n)
+probabilite_candidature = np.where(groupe == "A", 0.90, 0.30)
+tirage = rng.random(n)
+retenu = (competence > 0.6) & (tirage < probabilite_candidature)
+
+df = pd.DataFrame({
+    "groupe": groupe,
+    "competence": competence,
+    "retenu": retenu.astype(int),
+})
+resume = df.groupby("groupe", as_index=False).agg(
+    candidats=("retenu", "size"),
+    competence_moyenne=("competence", "mean"),
+    taux_retention=("retenu", "mean"),
+)
+print(resume.round(3).to_string(index=False))
+```
+
+Dans cette simulation, la distribution réelle de compétence est identique dans les deux groupes, mais la probabilité de se présenter diffère fortement. Un modèle entraîné uniquement sur les candidatures observerait un taux de rétention plus élevé pour le groupe A et pourrait conclure à tort à une supériorité intrinsèque. C'est un biais d'échantillonnage, distinct d'une discrimination intentionnelle mais aux conséquences tout aussi réelles.
+
+Les métiers de la donnée se répartissent selon des responsabilités complémentaires, sans frontière étanche dans les petites équipes.
+
+| Métier | Compétences centrales | Livrables principaux |
+| --- | --- | --- |
+| Data analyst | SQL, tableaux de bord, statistiques descriptives | Rapports, indicateurs, recommandations décisionnelles |
+| Data scientist | Statistiques, modélisation, Python, expérimentation | Modèles validés, notebooks, études de faisabilité |
+| Data engineer | Pipelines, bases de données, Spark, orchestration | Jeux de données fiables, pipelines planifiés, schémas |
+| ML engineer | Mise en production, API, conteneurs, performance | Services d'inférence, tests automatisés, monitoring |
+| MLOps engineer | CI CD, versionnage de modèles, infrastructure | Chaînes de déploiement, registres de modèles, alertes |
+| Architecte Big Data | Stockage distribué, gouvernance, coûts, sécurité | Architecture de référence, politiques de données, capacité |
+
+L'éthique et la conformité traversent toutes ces fonctions. Le RGPD impose une base légale de traitement, une minimisation des données collectées, un droit d'accès et d'effacement, ainsi qu'une limitation de la conservation. La souveraineté questionne le lieu d'hébergement des données et la dépendance à des fournisseurs étrangers. L'explicabilité exige de pouvoir justifier une décision individuelle lorsqu'elle affecte une personne : refus de crédit, filtrage de candidatures, tarification d'assurance. Un modèle très performant mais incompréhensible peut être inutilisable dans un cadre réglementé.
+
+La vérification des biais doit être systématique : on compare les taux d'erreur et les distributions de prédictions par sous population protégée, on documente les variables sensibles et leur traitement, et on conserve une voie de recours humaine pour les décisions à fort impact. Une équipe qui mesure ses biais dès la phase de compréhension métier évite les correctifs coûteux après déploiement.
+
+## Le parcours Python pour l'IA et le Big Data
+
+Ce parcours de 44 chapitres suit une progression conçue pour construire les compétences dans l'ordre de leurs dépendances réelles. Chaque étape fournit des blocs Python autonomes que vous pouvez exécuter, modifier et comparer.
+
+| Étape | Thématique | Compétences visées |
+| --- | --- | --- |
+| 1 | Fondations Python et NumPy | Tableaux, indexation, masques, vectorisation et algèbre linéaire |
+| 2 | Pandas et exploration de données | DataFrames, nettoyage, jointures, agrégations et séries temporelles |
+| 3 | Visualisation et statistiques | Graphiques lisibles, distributions, tests et intervalles de confiance |
+| 4 | Big Data, SQL et Spark | Requêtes analytiques, stockage columnaire et calcul distribué |
+| 5 | Machine learning supervisé | Régression, classification, pipelines, métriques et réglage |
+| 6 | ML non supervisé et validation | Clustering, réduction de dimension, validation croisée et diagnostic |
+| 7 | Réseaux de neurones et production | Deep learning, sérialisation, API d'inférence et supervision |
+| 8 | Projets intégrateurs | Mise en œuvre complète, de la donnée brute au livrable décisionnel |
+
+Trois habitudes accélèrent nettement la progression. Premièrement, exécutez systématiquement chaque exemple puis modifiez une constante, une graine aléatoire ou un paramètre pour observer l'effet : la compréhension active vaut mieux que la lecture passive. Deuxièmement, lorsque vous créez vos propres jeux de données, fixez toujours une graine afin qu'un résultat surprenant puisse être reproduit et diagnostiqué. Troisièmement, tenez un carnet de bord des erreurs rencontrées avec leur message exact et leur résolution ; les messages d'erreur de NumPy, Pandas et scikit learn deviennent rapidement une source d'apprentissage plutôt qu'un obstacle.
+
+Un aperçu de la logique analytique qui sera développée tout au long du parcours est donné ci dessous sur un jeu de ventes simulé : agréger, trier et mettre en évidence les contributions.
+
+```python title="apercu_ventes.py"
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(12)
+n = 400
+ventes = pd.DataFrame({
+    "region": rng.choice(["Île-de-France", "Auvergne", "Occitanie"], size=n),
+    "produit": rng.choice(["Tablette", "Casque", "Clavier"], size=n),
+    "quantite": rng.integers(1, 8, size=n),
+})
+ventes["chiffre_affaires"] = ventes["quantite"] * rng.choice([120.0, 80.0, 45.0], size=n)
+ca_region = ventes.groupby("region")["chiffre_affaires"].sum().sort_values(ascending=False)
+top_produit = ventes.groupby("produit")["quantite"].sum().sort_values(ascending=False)
+
+print(f"Lignes analysées : {len(ventes)}")
+print(f"Chiffre d'affaires total : {ventes['chiffre_affaires'].sum():.2f} euros")
+print(ca_region.round(2).to_string())
+print("Quantités par produit :")
+print(top_produit.to_string())
+```
+
+## Pièges classiques et bonnes pratiques
+
+- Confondre les trois cercles d'inclusion : tout modèle de deep learning est du machine learning, mais tout machine learning n'est pas du deep learning. Un arbre de décision ou une régression linéaire reste un modèle de machine learning.
+- Choisir un algorithme avant d'avoir formulé la question métier : la nature de la cible, la taille du jeu de données et le coût de l'erreur déterminent le paradigme, pas l'inverse.
+- Croire que davantage de données corrige un échantillon biaisé : augmenter le volume d'une collecte biaisée renforce souvent le biais au lieu de l'atténuer.
+- Utiliser les données de test pendant le réglage des hyperparamètres : cette pratique surestime la performance réelle. Une validation distincte doit rester réservée aux décisions de réglage.
+- Négliger la documentation des versions et des graines : un résultat non reproductible ne peut être ni audité ni amélioré.
+
+<Callout type="warn">
+
+Un modèle entraîné sur des données historiques reproduit les pratiques passées, y compris les disparités injustes. Avant toute exploitation, contrôlez les performances par sous population, documentez les variables utilisées et prévoyez une supervision humaine pour les décisions sensibles.
+
+</Callout>
+
+<Callout type="tip">
+
+Commencez chaque projet par un jeu de données synthétique ou de très petite taille dont vous connaissez la vérité. Si un pipeline échoue ou affiche une métrique incohérente sur 500 lignes contrôlées, le diagnostic est immédiat, alors qu'il serait coûteux sur plusieurs millions de lignes.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Notion ou outil | Rôle | Exemple d'appel ou d'usage |
+| --- | --- | --- |
+| Test de Turing | Critère opérationnel de comportement intelligent | Dialogue textuel comparé à un humain |
+| Apprentissage supervisé | Prédiction à partir d'étiquettes connues | `LogisticRegression().fit(X_train, y_train)` |
+| Apprentissage non supervisé | Découverte de structure sans étiquette | `KMeans(n_clusters=3, n_init=10).fit(X)` |
+| CRISP DM | Cycle de vie itératif en six phases | Compréhension métier puis préparation puis évaluation |
+| Calcul distribué | Traitement de données au delà d'une machine | Traitement parallèle de partitions avec Spark |
+| Biais d'échantillonnage | Distorsion liée à une collecte non représentative | Comparaison des taux de candidature par groupe |
+
+Points essentiels à retenir :
+
+- L'intelligence artificielle englobe le machine learning, qui englobe le deep learning ; ces termes ne sont pas interchangeables.
+- Le paradigme d'apprentissage découle de la disponibilité des étiquettes et de la nature de l'objectif, pas du choix d'une bibliothèque.
+- Le cycle CRISP DM est itératif : une erreur d'évaluation renvoie souvent vers la préparation des données ou vers le cadrage métier.
+- Le Big Data apporte du volume et de la variété, mais la qualité, la représentativité et la gouvernance restent déterminantes.
+- Un projet responsable combine performance, explicabilité, conformité RGPD et contrôle systématique des biais.
+
+Le livrable de ce chapitre est une cartographie personnelle : vous savez désormais rattacher un cas d'usage à son paradigme, situer les métiers impliqués et énoncer les risques à contrôler avant d'écrire la première ligne de pipeline. Vous êtes prêt à installer un environnement de travail reproductible dans le chapitre Environnement de travail data et notebooks Jupyter.
+
+## Exercices d'application
+
+<Exercise n="1" title="Identifier le paradigme adapté" level="Échauffement">
+
+Pour chacune des situations suivantes, déterminez le paradigme d'apprentissage le plus pertinent et justifiez votre réponse en précisant la nature des données disponibles : prédiction de défaillance d'une machine à partir de relevés de capteurs et d'historiques de pannes étiquetés, regroupement de clients par comportement d'achat sans information de segmentation, détection de transactions inhabituelles sans historique de fraude confirmée, pilotage d'un robot de stockage par récompenses de livraison.
+
+Écrivez ensuite une petite fonction Python qui, étant donné un tableau de données et le nom de la colonne cible, indique si un apprentissage supervisé est possible et affiche le nombre de valeurs cibles distinctes.
+
+</Exercise>
+
+<Solution>
+
+La défaillance avec historique étiqueté relève du supervisé (classification binaire). Le regroupement de clients sans étiquette relève du non supervisé (clustering). La détection d'anomalies sans fraude confirmée relève également du non supervisé, tout en pouvant basculer en semi supervisé dès que quelques cas sont validés par un analyste. Le robot de stockage relève de l'apprentissage par renforcement, car l'agent maximise une récompense par séquence d'actions.
+
+La fonction ci dessous vérifie concrètement la présence et la diversité des valeurs de la colonne cible avant de recommander un cadre d'apprentissage.
+
+```python title="choix_paradigme.py"
+import numpy as np
+import pandas as pd
+
+def diagnostic_apprentissage(df, colonne_cible):
+    if colonne_cible is None:
+        return "Pas de cible : apprentissage non supervisé"
+    if colonne_cible not in df.columns:
+        raise ValueError(f"Colonne cible absente : {colonne_cible}")
+    valeurs = df[colonne_cible].dropna().unique()
+    if len(valeurs) < 2:
+        return "Cible constante : modèle non entraînable"
+    return f"Supervisé possible : {len(valeurs)} valeurs cibles distinctes"
+
+rng = np.random.default_rng(1)
+clients = pd.DataFrame({
+    "depense": rng.normal(120, 30, 80),
+    "frequence": rng.integers(1, 12, 80),
+    "classe": rng.choice(["fidèle", "occasionnel"], 80),
+})
+print(diagnostic_apprentissage(clients, "classe"))
+print(diagnostic_apprentissage(clients, None))
+```
+
+</Solution>
+
+<Exercise n="2" title="Comparer une règle et un modèle" level="Application">
+
+Reprenez le principe de la prédiction de réussite à partir des heures de révision et de la durée de sommeil. Générez 500 observations synthétiques avec une graine fixe, construisez une règle seuil simple, entraînez une régression logistique sur 75 % des données puis comparez les deux exactitudes sur les 25 % restants. Affichez également la matrice de confusion du modèle appris.
+
+</Exercise>
+
+<Solution>
+
+La démarche consiste à créer une relation latent entre les deux variables et la cible, à ajouter un bruit modéré pour rendre la tâche réaliste, puis à séparer les données avant tout entraînement afin que la comparaison soit équitable. La règle seuil sert de référence interprétable.
+
+```python title="comparaison_modele.py"
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, confusion_matrix
+from sklearn.model_selection import train_test_split
+
+rng = np.random.default_rng(21)
+n = 500
+revision = rng.uniform(0, 12, n)
+sommeil = rng.uniform(3, 10, n)
+logit = 0.5 * revision + 0.6 * sommeil - 7.0 + rng.normal(0, 0.9, n)
+y = (logit > 0).astype(int)
+X = np.column_stack([revision, sommeil])
+
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42)
+modele = LogisticRegression(random_state=42).fit(X_train, y_train)
+pred = modele.predict(X_test)
+regle = ((X_test[:, 0] >= 6) & (X_test[:, 1] >= 6)).astype(int)
+
+print(f"Exactitude de la règle : {accuracy_score(y_test, regle):.3f}")
+print(f"Exactitude du modèle : {accuracy_score(y_test, pred):.3f}")
+print("Matrice de confusion du modèle :")
+print(confusion_matrix(y_test, pred))
+```
+
+</Solution>
+
+<Exercise n="3" title="Mesurer et corriger un biais d'échantillon" level="Approfondissement">
+
+Simulez une population de 5000 personnes réparties en deux groupes de compétence identique, mais où le groupe B postule cinq fois moins souvent que le groupe A. Un modèle simple sélectionne les candidats dont la compétence dépasse un seuil appris sur les candidatures. Calculez le taux de sélection observé par groupe avant et après pondération des observations par l'inverse de leur probabilité de candidature, et commentez l'écart résiduel.
+
+</Exercise>
+
+<Solution>
+
+La pondération par l'inverse de la probabilité d'inclusion restaure la représentativité statistique de l'échantillon : chaque personne du groupe B, sous représentée, compte davantage dans l'estimation. On calcule ensuite un taux de sélection pondéré pour comparer les groupes à compétence égale.
+
+```python title="correction_pondération.py"
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(99)
+n = 5000
+groupe = rng.choice(["A", "B"], size=n)
+competence = rng.normal(0, 1, n)
+probabilite = np.where(groupe == "A", 0.8, 0.16)
+postule = rng.random(n) < probabilite
+retenu = (competence > 0.7).astype(int)
+
+df = pd.DataFrame({
+    "groupe": groupe,
+    "competence": competence,
+    "poids": 1.0 / probabilite,
+    "retenu": retenu,
+})
+candidats = df[postule].copy()
+brut = candidats.groupby("groupe")["retenu"].mean()
+pondere = candidats.groupby("groupe").apply(
+    lambda g: np.average(g["retenu"], weights=g["poids"]), include_groups=False
+)
+
+print("Taux de sélection brut par groupe :")
+print(brut.round(3).to_string())
+print("Taux de sélection pondéré par groupe :")
+print(pondere.round(3).to_string())
+print(f"Compétence moyenne réelle : {df.groupby('groupe')['competence'].mean().round(3).to_dict()}")
+```
+
+</Solution>

@@ -572,45 +572,7 @@ Créez un système de gestion simple avec les classes `Utilisateur`, `Produit`, 
 Utilisez l'héritage si approprié.
 </Exercise>
 
-<Solution>
-```python
-class Utilisateur:
-    def __init__(self, nom, email):
-        self.nom = nom
-        self.email = email
 
-    def __str__(self):
-        return f"Utilisateur : {self.nom} ({self.email})"
-
-class Produit:
-    def __init__(self, nom, prix):
-        self.nom = nom
-        self.prix = prix
-
-    def __str__(self):
-        return f"Produit : {self.nom} ({self.prix}€)"
-
-class Commande:
-    def __init__(self, utilisateur, produits, date):
-        self.utilisateur = utilisateur
-        self.produits = produits
-        self.date = date
-
-    def total(self):
-        return sum(produit.prix for produit in self.produits)
-
-    def __str__(self):
-        return f"Commande de {self.utilisateur.nom} le {self.date} - Total : {self.total()}€"
-
-# Tests
-alice = Utilisateur("Alice", "alice@email.com")
-pomme = Produit("Pomme", 1.5)
-banane = Produit("Banane", 2.0)
-
-commande = Commande(alice, [pomme, banane], "2025-01-01")
-print(commande)  # Commande de Alice le 2025-01-01 - Total : 3.5€
-```
-</Solution>
 
 ## Livrable
 

@@ -418,9 +418,7 @@ Le nom d'importation dépend du dossier contenant le package sous `src/`.
 Transformez votre gestionnaire de contacts en package. Séparez le modèle, les fonctions de validation et le point d'entrée. Ajoutez un `pyproject.toml`, documentez la commande d'installation et vérifiez que les modules internes peuvent être importés sans démarrer l'application.
 </Exercise>
 
-<Solution>
-Une solution possible contient `src/gestion_contacts/modele.py`, `src/gestion_contacts/validation.py`, `src/gestion_contacts/__init__.py` et `src/gestion_contacts/__main__.py`. Le fichier `__init__.py` expose seulement les classes et fonctions destinées aux utilisateurs. Le point d'entrée appelle `main()` sous une garde `if __name__ == "__main__":`. Après `python -m pip install -e .`, testez l'import public depuis la racine et vérifiez qu'il n'affiche rien et ne modifie aucun fichier.
-</Solution>
+
 
 ## Livrable
 

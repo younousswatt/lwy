@@ -1,0 +1,349 @@
+# Environnement de travail data et notebooks Jupyter
+
+## Objectifs pédagogiques
+
+- Expliquer pourquoi un environnement Python isolé protège des conflits de versions et garantit la reproductibilité.
+- Créer, activer, vérifier et désactiver un environnement virtuel avec le module venv sur Windows, macOS et Linux.
+- Installer, mettre à jour, désinstaller et figer des dépendances avec pip et un fichier de requirements.
+- Associer chaque bibliothèque scientifique majeure à son rôle dans un projet data.
+- Décrire l'architecture client serveur de Jupyter et maîtriser les modes, raccourcis et magics essentiels.
+- Configurer VS Code et Google Colab pour travailler sur des notebooks, et structurer un projet data professionnel.
+- Vérifier par code les versions installées, mesurer un gain de vectorisation et produire des tirages aléatoires reproductibles.
+
+## Prérequis
+
+Ce chapitre suppose une première pratique de Python : variables, fonctions, listes et exécution d'un script depuis un terminal. Il s'appuie sur la vision du parcours présentée dans Panorama de l'IA, du Machine Learning et du Big Data et prépare directement les chapitres NumPy : création et structure des tableaux, NumPy : indexation, découpage et masques et NumPy : vectorisation, broadcasting et algèbre linéaire. Aucune installation préalable n'est requise pour comprendre les explications ; les commandes sont données pour Windows, macOS et Linux.
+
+## Pourquoi isoler ses environnements Python
+
+Une installation globale de Python partage ses paquets entre tous les projets de la machine. Ce modèle fonctionne quelques semaines puis se brise dès que deux projets exigent des versions incompatibles : un projet historique dépend de Pandas 1, tandis qu'un projet récent exige Pandas 3. Mettre à jour une bibliothèque pour l'un casse silencieusement l'autre, souvent plusieurs mois après la dernière exécution.
+
+Un environnement virtuel est un dossier autonome qui contient son propre interpréteur Python et son propre jeu de paquets. Activer cet environnement modifie temporairement le chemin de recherche de l'interpréteur et des exécutables afin que `python` et `pip` pointent vers ce dossier précis, sans toucher à l'installation système.
+
+Trois bénéfices justifient cette discipline dès le premier jour. La reproductibilité : le couple versions de Python et liste de paquets figée permet de reconstituer le même comportement sur une autre machine ou dans un conteneur. L'isolation : une expérimentation hasardeuse ou une mise à jour risquée ne contamine pas les autres projets. Le déploiement : l'environnement local reflète celui de la machine d'entraînement ou du serveur d'inférence, ce qui réduit les surprises « cela marchait chez moi ».
+
+## Environnements virtuels avec venv, uv et Conda
+
+Le module standard `venv` est inclus dans Python depuis la version 3.3 et ne nécessite aucun outil supplémentaire. On crée le dossier `.venv` à la racine du projet, puis on l'active selon le système d'exploitation. La vérification avec `where python` sous Windows ou `which python` sous macOS et Linux confirme que le chemin affiché passe bien par `.venv`. La commande `deactivate` permet de revenir à l'interpréteur global.
+
+```bash
+python -m venv .venv
+
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+
+# Windows CMD
+.venv\Scripts\activate.bat
+
+# macOS et Linux
+source .venv/bin/activate
+
+# Vérification puis sortie
+where python
+deactivate
+```
+
+```output
+(.venv) C:\Users\watty\Desktop\lwy>where python
+C:\Users\watty\Desktop\lwy\.venv\Scripts\python.exe
+(.venv) C:\Users\watty\Desktop\lwy>deactivate
+C:\Users\watty\Desktop\lwy>
+```
+
+Si PowerShell refuse l'activation avec une erreur de stratégie d'exécution, la commande `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` autorise les scripts locaux signés sans abaisser la sécurité globale de la machine.
+
+Deux gestionnaires complémentaires méritent d'être connus. Le gestionnaire `uv`, écrit en Rust, crée des environnements, résout les dépendances et installe les paquets plusieurs dizaines de fois plus vite que `pip` seul ; il peut également gérer plusieurs versions de Python. Conda, issu de l'écosystème scientifique, gère non seulement des paquets Python mais aussi des bibliothèques natives compilées, comme CUDA, MKL ou GDAL. Cette capacité à installer des dépendances non Python hors du système explique son usage persistant en data science et en recherche, malgré des environnements plus lourds.
+
+| Outil | Point fort | Limite | Quand le choisir |
+| --- | --- | --- | --- |
+| venv | Inclus dans Python, léger et transparent | Ne gère pas les bibliothèques natives | Projets Python standard et formation |
+| uv | Vitesse extrême, résolution moderne | Écosystème plus récent | Grands projets et environnements multiples |
+| Conda | Paquets scientifiques et dépendances non Python | Taille et temps de résolution | Besoins CUDA, GIS ou bibliothèques C complexes |
+
+## Gérer les dépendances avec pip
+
+Le gestionnaire `pip` installe les paquets depuis l'index Python Packaging Authority. Dans un environnement activé, la commande `pip install numpy pandas` récupère les versions compatibles les plus récentes. L'option de mise à jour permet de récupérer une version plus récente, et la désinstallation retire proprement un paquet devenu inutile. Pour figer précisément une version, on utilise l'opérateur d'égalité stricte avec le numéro complet, par exemple `numpy==2.4.4`.
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install numpy pandas matplotlib seaborn scipy scikit-learn jupyterlab ipykernel pyarrow
+
+Collecting numpy
+  Downloading numpy-2.4.4-cp314-cp314-win_amd64.whl (12.4 MB)
+Collecting pandas
+  Downloading pandas-3.0.2-cp314-cp314-win_amd64.whl (9.8 MB)
+Installing collected packages: numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, jupyterlab, ipykernel, pyarrow
+Successfully installed ipykernel-7.1.0 jupyterlab-4.5.0 matplotlib-3.10.9 numpy-2.4.4 pandas-3.0.2 pyarrow-26.0.1 scikit-learn-1.10.0 scipy-1.17.1 seaborn-0.13.2
+```
+
+Préférer `python -m pip` à `pip` seul est une bonne pratique : cette forme garantit que l'on installe les paquets dans l'environnement de l'interpréteur effectivement utilisé, même lorsque plusieurs versions de Python coexistent.
+
+Une fois l'environnement stable, on exporte la liste complète avec les versions exactes dans un fichier de requirements, puis on le partage avec l'équipe ou le serveur de déploiement.
+
+```bash
+python -m pip freeze > requirements.txt
+python -m pip install -r requirements.txt
+
+Requirement already satisfied: numpy==2.4.4 in .\.venv\Lib\site-packages (from -r requirements.txt (line 1))
+Requirement already satisfied: pandas==3.0.2 in .\.venv\Lib\site-packages (from -r requirements.txt (line 2))
+Requirement already satisfied: scikit-learn==1.10.0 in .\.venv\Lib\site-packages (from -r requirements.txt (line 3))
+```
+
+Le fichier exporté contient aussi les dépendances transitives, ce qui verrouille l'ensemble de la chaîne. Pour un projet destiné à être diffusé, on distingue souvent les dépendances directes, dans un fichier de base, et les versions figées complètes, dans un fichier verrouillé.
+
+## Les bibliothèques scientifiques indispensables
+
+La pile scientifique Python repose sur un petit nombre de bibliothèques complémentaires. NumPy fournit le tableau homogène et les opérations vectorisées qui servent de fondation à presque tout le reste. Pandas construit au-dessus des DataFrames étiquetés pour le nettoyage et l'analyse tabulaire. Matplotlib offre un contrôle fin de chaque élément graphique, tandis que Seaborn simplifie les graphiques statistiques et les palettes cohérentes. SciPy regroupe les algorithmes numériques avancés : optimisation, intégration, algèbre linéaire creuse et tests statistiques. La bibliothèque scikit learn propose les modèles d'apprentissage automatique, les pipelines et les métriques. Jupyter, Notebook, JupyterLab et ipykernel composent l'environnement interactif. Enfin, Pyarrow assure une lecture et une écriture rapides des formats columnaires comme Parquet.
+
+| Bibliothèque | Rôle principal | Usage typique dans le parcours |
+| --- | --- | --- |
+| numpy | Tableaux multidimensionnels et calcul vectorisé | Indexation, masques, broadcasting, algèbre linéaire |
+| pandas | DataFrames, séries, jointures et agrégations | Exploration, nettoyage, séries temporelles |
+| matplotlib | Visualisation bas niveau personnalisable | Figures multi axes, palettes, annotations |
+| seaborn | Graphiques statistiques et thèmes | Distributions, corrélations, comparaisons de groupes |
+| scipy | Algorithmes numériques et statistiques | Optimisation, distance, tests d'hypothèse |
+| scikit learn | Modélisation et évaluation | Régression, classification, clustering, validation croisée |
+| jupyter et jupyterlab | Cahiers interactifs dans le navigateur | Expérimentation, documentation exécutable |
+| ipykernel | Noyau Python pour Jupyter et VS Code | Exécution des cellules et affichage riche |
+| pyarrow | Formats columnaires et mémoire efficiente | Lecture et écriture de fichiers Parquet |
+
+## Jupyter Notebook et JupyterLab
+
+Un notebook Jupyter est un fichier au format JSON, d'extension `.ipynb`, qui alterne cellules de code, cellules Markdown et sorties enregistrées. Son architecture sépare trois acteurs : le navigateur affiche l'interface, le serveur Jupyter gère les fichiers et les requêtes HTTP locales, et le noyau Python, appelé kernel, exécute réellement le code et renvoie les résultats ainsi que les graphiques. Le navigateur ne calcule rien : il dialogue avec le noyau via le serveur.
+
+JupyterLab est l'interface de travail moderne qui réunit notebooks, éditeur de texte, terminal, explorateur de fichiers et visionneuse de données dans un même espace. Le Notebook classique reste compatible avec les mêmes fichiers.
+
+Deux modes de clavier structurent l'édition. En mode Édition, vous tapez dans une cellule ; la touche Échap ramène en mode Commande. En mode Commande, les raccourcis agissent sur les cellules : `Shift + Entrée` exécute la cellule sélectionnée et passe à la suivante, `A` insère une cellule au dessus, `B` en dessous, `DD` supprime la cellule, `M` la convertit en Markdown, `Y` la convertit en code, et `0 0` redémarre le noyau.
+
+Le piège le plus fréquent pour un débutant est l'ordre d'exécution. Les cellules ne s'exécutent pas automatiquement de haut en bas : le petit numéro affiché à gauche de chaque cellule indique l'ordre chronologique réel. Une variable définie dans la cellule 12 peut être utilisée dans la cellule 3 si la cellule 12 a été exécutée en premier, puis écrasée silencieusement par une version obsolète. Avant de livrer une analyse, utilisez le redémarrage du noyau puis l'exécution de toutes les cellules depuis le début afin de garantir un ordre linéaire propre.
+
+Les cellules partagent un même espace de noms : toute variable, fonction ou import créé dans une cellule reste disponible dans les suivantes tant que le noyau n'est pas redémarré. Cette commodité explique la puissance exploratoire du notebook, mais impose de nommer clairement les variables et de supprimer les expérimentations abandonnées.
+
+Les magics sont des commandes spécifiques à l'interpréteur IPython, reconnaissables à leur préfixe `%`. Elles ne sont pas du Python standard et provoqueraient une erreur de syntaxe dans un fichier `.py`. Les plus utiles sont `%timeit` pour chronométrer une expression sur de nombreuses répétitions, `%matplotlib inline` pour afficher les figures directement sous la cellule, `%pwd` pour afficher le répertoire courant et `%ls` pour lister son contenu. Le préfixe `!` permet d'appeler une commande du système d'exploitation depuis une cellule.
+
+```python title="cellule_jupyter_magics.py"
+%matplotlib inline
+%pwd
+%timeit sum(range(100000))
+%ls
+```
+
+```output
+C:\Users\watty\Desktop\lwy
+1.94 ms ± 84.7 µs per loop (mean ± std. dev. of 7 runs, 1000 loops each)
+data/  notebooks/  requirements.txt  src/
+```
+
+Lorsque le même calcul doit être mesuré dans un script Python autonome, on remplace la magic par le chronomètre de la bibliothèque standard `time`, dont la précision est suffisante pour comparer deux implémentations.
+
+```python title="cellule_mesure_standard.py"
+import time
+import numpy as np
+
+valeurs = np.arange(200000, dtype=np.float64)
+depart = time.perf_counter()
+total_boucle = 0.0
+for valeur in valeurs:
+    total_boucle += valeur
+duree_boucle = time.perf_counter() - depart
+
+depart = time.perf_counter()
+total_vectorise = np.sum(valeurs)
+duree_vectorisee = time.perf_counter() - depart
+
+print(f"Somme boucle : {total_boucle:.1f} en {duree_boucle:.4f} s")
+print(f"Somme vectorisée : {total_vectorise:.1f} en {duree_vectorisee:.4f} s")
+```
+
+Le rendu riche des DataFrames constitue un autre avantage du notebook : afficher `ventes.head()` en dernière expression d'une cellule produit un tableau aligné et coloré, bien plus lisible qu'un `print` brut, sans changer le type de l'objet manipulé.
+
+## VS Code, Google Colab et organisation d'un projet
+
+L'éditeur VS Code constitue une alternative solide au navigateur pour les projets structurés. Les extensions Python et Jupyter apportent la coloration, l'analyse statique, la complétion, le débogueur et la fenêtre interactive, qui exécute une cellule à la fois tout en conservant les graphiques dans un panneau latéral. La sélection du noyau, accessible depuis le sélecteur d'interpréteur, doit pointer explicitement vers `.venv` pour éviter d'exécuter le notebook avec un Python global différent. L'extension Data Wrangler permet d'inspecter un DataFrame, de filtrer des lignes et de visualiser des distributions sans écrire de code temporaire.
+
+Google Colab propose des notebooks hébergés dans le cloud, préconfigurés avec les principales bibliothèques et un accès optionnel à un processeur graphique via le menu Runtime puis type d'exécution. Le montage de Google Drive rend les fichiers persistants accessibles depuis le notebook. Ce service est idéal pour un prototype, une démonstration ou un entraînement ponctuel nécessitant un GPU, mais les sessions sont éphémères : après une période d'inactivité, le runtime est libéré et les variables locales disparaissent. Les notebooks doivent donc être enregistrés dans Drive ou dans un dépôt Git, et les données importantes ne jamais être considérées comme stockées de manière permanente dans la session.
+
+```python title="montage_colab.py"
+from google.colab import drive
+drive.mount('/content/drive')
+print("Google Drive est monté dans /content/drive")
+```
+
+```output
+Mounted at /content/drive
+Google Drive est monté dans /content/drive
+```
+
+Un projet data professionnel sépare strictement les données brutes, les données transformées, l'exploration, le code réutilisable, les artefacts et les livrables. Cette organisation permet à un nouveau collaborateur de comprendre la chaîne de traitement en quelques minutes et protège les sources originales contre toute modification accidentelle.
+
+```text
+projet_ia/
+  .venv/
+  data/
+    raw/
+    processed/
+    external/
+  notebooks/
+  src/
+    donnees.py
+    modele.py
+  models/
+  reports/
+  .gitignore
+  requirements.txt
+  README.md
+```
+
+Le dossier `data/raw` conserve les fichiers reçus en lecture seule, sans jamais être écrasé. Le dossier `data/processed` accueille les jeux nets produits par les scripts de `src`, qui contiennent les fonctions réutilisables et testables, tandis que `notebooks` reste réservé à l'exploration et à la communication des résultats. Les modèles sérialisés vont dans `models` et les figures ou rapports dans `reports`.
+
+Le contrôle de version avec Git suit le code, les notebooks nettoyés et les fichiers de configuration. Le fichier `.gitignore` exclut `.venv`, les fichiers de données volumineux, les modèles binaires et les caches Jupyter : ces objets se reconstruisent à partir des sources et encombreraient inutilement l'historique. Pour les données et les modèles, on privilégie un stockage dédié avec versionnage adapté ou un registre d'artefacts.
+
+La reproductibilité repose enfin sur trois réflexes : fixer les graines aléatoires de NumPy et des bibliothèques de modélisation, figer les versions dans un fichier de requirements, et garder des notebooks exempts de sorties obsolètes avant de les committer.
+
+```python title="verification_versions.py"
+import importlib.metadata
+import sys
+
+paquets = ["numpy", "pandas", "matplotlib", "scipy", "scikit-learn"]
+print(f"Python : {sys.version.split()[0]}")
+for paquet in paquets:
+    print(f"{paquet} : {importlib.metadata.version(paquet)}")
+```
+
+Ce relevé permet de documenter l'environnement exact dans un rapport ou un ticket d'incident, condition indispensable pour diagnostiquer un écart de comportement entre deux machines.
+
+## Pièges classiques et bonnes pratiques
+
+- Installer les paquets dans l'environnement global par réflexe : vérifiez toujours l'invite de commande ou le résultat de `where python` avant une installation.
+- Oublier d'activer l'environnement avant de lancer Jupyter : le noyau affiché peut alors correspondre à un autre interpréteur que celui dans lequel les paquets ont été installés. Installez `ipykernel` dans l'environnement et enregistrez le noyau si nécessaire.
+- Laisser des cellules exécutées dans un désordre silencieux : redémarrez le noyau et rejouez toutes les cellules avant de partager un notebook.
+- Confondre la vitesse d'une magic `%timeit` et celle d'un script de production : la première mesure une expression isolée en répétant l'exécution, la seconde inclut le chargement des données et les entrées sorties.
+- Considérer Google Colab comme un espace de stockage : montage ou export obligatoire, sous peine de perdre le travail à l'expiration de la session.
+
+<Callout type="warn">
+
+Ne committez jamais de données sensibles, de jetons d'accès ou de fichiers de credentials dans un dépôt Git. Ajoutez les motifs correspondants au fichier `.gitignore` avant la première mise en ligne, et utilisez des variables d'environnement pour les secrets.
+
+</Callout>
+
+<Callout type="tip">
+
+Pour comparer deux implémentations, chronométrez plusieurs exécutions et conservez la médiane plutôt qu'une mesure unique. Les premières exécutions incluent souvent le chargement des bibliothèques en mémoire et faussent la comparaison.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Commande ou outil | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| venv | Création d'un environnement Python isolé | `python -m venv .venv` |
+| Activation | Sélection de l'interpréteur du projet | `.venv\Scripts\Activate.ps1` ou `source .venv/bin/activate` |
+| pip | Installation et gestion des paquets | `python -m pip install -r requirements.txt` |
+| pip freeze | Figage des versions installées | `python -m pip freeze > requirements.txt` |
+| JupyterLab | Interface interactive de notebooks | `jupyter lab` |
+| ipykernel | Noyau Python utilisé par les cellules | `python -m ipykernel install --user` |
+| time.perf_counter | Mesure de durée en script standard | `debut = time.perf_counter()` |
+| importlib.metadata | Lecture de la version d'un paquet | `importlib.metadata.version("numpy")` |
+
+Points essentiels à retenir :
+
+- Un environnement virtuel par projet évite les conflits de versions et rend les expériences reproductibles.
+- `python -m pip` et un fichier de requirements figé sont la base d'une installation déterministe et partageable.
+- Jupyter sépare navigateur, serveur et noyau ; l'ordre réel d'exécution des cellules est indiqué par leur numéro.
+- VS Code et Google Colab complètent le notebook local selon le besoin de structure ou de puissance de calcul.
+- Une arborescence claire, un `.gitignore` adapté et des graines fixes transforment un script unique en projet maintenable.
+
+Le livrable de ce chapitre est un environnement de travail opérationnel : vous savez créer un environnement isolé, enregistrer ses dépendances, exécuter un notebook sans désordre de cellules et mesurer objectivement une différence de performance. Vous pouvez désormais aborder sereinement les tableaux NumPy.
+
+## Exercices d'application
+
+<Exercise n="1" title="Créer et documenter un environnement" level="Échauffement">
+
+Vous démarrez un nouveau projet de prévision des ventes. Écrivez la séquence de commandes permettant de créer un environnement `.venv`, de l'activer sous Windows PowerShell, d'installer NumPy, Pandas et scikit learn avec des versions figées, puis d'exporter les dépendances dans `requirements.txt`. Indiquez ensuite comment vérifier que l'interpréteur actif appartient bien au projet.
+
+</Exercise>
+
+<Solution>
+
+La création de l'environnement précède l'activation, puis l'installation avec `python -m pip` garantit que les paquets vont dans le bon dossier. L'export avec `freeze` capture toutes les versions exactes, y compris les dépendances transitives.
+
+```bash
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install "numpy==2.4.4" "pandas==3.0.2" "scikit-learn==1.10.0"
+python -m pip freeze > requirements.txt
+where python
+```
+
+```output
+(.venv) C:\Users\watty\Desktop\ventes>where python
+C:\Users\watty\Desktop\ventes\.venv\Scripts\python.exe
+```
+
+Le chemin affiché contient `.venv`, ce qui confirme que l'environnement isolé est actif. Sur macOS ou Linux, la vérification équivalente est `which python`.
+
+</Solution>
+
+<Exercise n="2" title="Chronométrer une boucle et une opération vectorisée" level="Application">
+
+Écrivez un script autonome qui crée un tableau de 150 000 flottants avec une graine fixe, calcule la somme des carrés des valeurs avec une boucle Python puis avec une expression NumPy, mesure les deux durées avec `time.perf_counter`, vérifie que les résultats coïncident avec `np.isclose` et affiche le facteur d'accélération.
+
+</Exercise>
+
+<Solution>
+
+La boucle Python parcourt les éléments un par un en interprétant chaque instruction, alors que l'expression vectorisée délègue le calcul à une routine compilée. La comparaison des deux résultats valide que l'optimisation ne modifie pas la valeur numérique au delà de la tolérance flottante.
+
+```python title="benchmark_carres.py"
+import time
+import numpy as np
+
+rng = np.random.default_rng(42)
+valeurs = rng.uniform(0, 1, 150000)
+
+depart = time.perf_counter()
+somme_boucle = 0.0
+for valeur in valeurs:
+    somme_boucle += valeur * valeur
+duree_boucle = time.perf_counter() - depart
+
+depart = time.perf_counter()
+somme_numpy = np.sum(valeurs ** 2)
+duree_numpy = time.perf_counter() - depart
+
+print(f"Résultats identiques : {np.isclose(somme_boucle, somme_numpy)}")
+print(f"Boucle Python : {duree_boucle:.4f} s")
+print(f"NumPy vectorisé : {duree_numpy:.4f} s")
+print(f"Accélération : {duree_boucle / duree_numpy:.1f} fois")
+```
+
+</Solution>
+
+<Exercise n="3" title="Garantir la reproductibilité d'un tirage" level="Approfondissement">
+
+Démontrez qu'un générateur `np.random.default_rng(2026)` produit deux séquences rigoureusement identiques lorsqu'il est réinstancié avec la même graine, puis vérifiez que la moyenne d'un tirage de 10 000 valeurs gaussiennes se rapproche de la valeur théorique. Expliquez enfin pourquoi réutiliser un même objet générateur sans le réinitialiser produit des tirages différents.
+
+</Exercise>
+
+<Solution>
+
+Un générateur aléatoire maintient un état interne qui avance à chaque tirage. La graine initialise cet état : deux objets créés avec la même graine démarrent donc dans le même état et délivrent la même suite, ce qui est essentiel pour comparer deux versions d'un modèle. Réutiliser le même objet sans réinitialisation poursuit la séquence depuis l'état courant.
+
+```python title="graine_reproductible.py"
+import numpy as np
+
+rng_1 = np.random.default_rng(2026)
+tirage_1 = rng_1.normal(0, 1, 8)
+rng_2 = np.random.default_rng(2026)
+tirage_2 = rng_2.normal(0, 1, 8)
+
+rng_3 = np.random.default_rng(2026)
+grande_series = rng_3.normal(0, 1, 10000)
+
+print(f"Séquences identiques : {np.array_equal(tirage_1, tirage_2)}")
+print(f"Premier tirage : {np.round(tirage_1[:4], 4)}")
+print(f"Moyenne sur 10000 valeurs : {grande_series.mean():.4f}")
+print(f"Écart type observé : {grande_series.std():.4f}")
+```
+
+</Solution>

@@ -14,7 +14,7 @@ export default function APropos() {
         <p className="eyebrow">À propos</p>
         <h1 className="page-title">Yunus</h1>
         <p className="page-description">
-          Enseignant en algorithmique, programmation et développement, et créateur de LWY : apprendre à raisonner, coder et construire.
+          Étudiant ingénieur en IA et Big Data à l’ESMT Dakar, et créateur de LWY pour apprendre à raisonner, coder et construire.
         </p>
       </FadeIn>
       <div className="about-layout">

@@ -1,0 +1,366 @@
+# Statistiques descriptives et indicateurs de dispersion
+
+## Objectifs pédagogiques
+
+- Distinguer population, échantillon, paramètre et statistique, et classer une variable selon sa nature et son échelle de mesure.
+- Calculer et interpréter mode, médiane, moyenne arithmétique, moyenne pondérée et moyenne géométrique dans des contextes métier variés.
+- Expliquer la différence entre variance avec et sans correction de Bessel, degrés de liberté, écart type et coefficient de variation.
+- Déterminer quartiles, déciles, percentiles et rang centile, et décortiquer ligne par ligne le résultat de `df.describe()`.
+- Mesurer l'asymétrie avec le coefficient de skew et l'aplatissement avec l'excès de kurtosis, puis vérifier la règle empirique de la loi normale.
+- Choisir les résumés et transformations adaptés à la forme des données, notamment le passage au logarithme et la préférence pour la médiane et l'écart interquartile.
+
+## Prérequis
+
+Ce module fait suite aux chapitres Python, NumPy et Pandas de la formation, en particulier « NumPy : vectorisation, broadcasting et algèbre linéaire » et « Matplotlib : histogrammes, boîtes à moustaches et nuages de points ». Les calculs reposent sur des tableaux NumPy, des Series Pandas et des tracés Matplotlib ; la bibliothèque SciPy est introduite progressivement pour les indicateurs de forme.
+
+## Population, échantillon et typologie des variables
+
+La **population** désigne l'ensemble complet des unités étudiées (tous les clients d'une banque, tous les colis d'une journée), tandis que l'**échantillon** est le sous ensemble effectivement observé. Une grandeur calculée sur la population est un **paramètre**, noté conventionnellement `mu` pour la moyenne et `sigma` pour l'écart type ; la même grandeur calculée sur l'échantillon est une **statistique**, notée `x_bar` et `s`. La statistique sert d'estimateur du paramètre : elle en diffère presque toujours, et quantifier cette différence est l'objet de l'inférence statistique.
+
+Le choix des indicateurs dépend d'abord du type de variable. Une variable **qualitative nominale** n'a pas d'ordre (région, canal, couleur) ; une variable **qualitative ordinale** possède un ordre sans distance définie (niveau de satisfaction faible, moyen, élevé) ; une variable **quantitative discrète** s'exprime en entiers (nombre de commandes) ; une variable **quantitative continue** peut prendre toute valeur dans un intervalle (délai, revenu, température).
+
+| Type de variable | Exemple | Indicateurs pertinents | Erreur à éviter |
+| --- | --- | --- | --- |
+| Nominale | Région, produit | Effectif, proportion, mode | Calculer une moyenne |
+| Ordinale | Niveau d'étude, priorité | Effectif, médiane, percentiles | Traiter les écarts entre codes comme égaux |
+| Quantitative discrète | Nombre de retours | Mode, médiane, moyenne, dispersion | Oublier que la variable est bornée |
+| Quantitative continue | Revenu, délai | Moyenne ou médiane, écart type ou IQR | Appliquer la moyenne à une distribution très asymétrique |
+
+Un code postal à cinq chiffres est un identifiant nominal codé en chiffres : sa moyenne n'a aucune signification géographique. De même, si les niveaux d'étude sont encodés de 1 à 5, l'écart entre 1 et 2 n'est pas nécessairement identique à celui entre 4 et 5, et une moyenne de 3,2 ne correspond à aucun niveau réel. Avant tout calcul, il faut donc vérifier l'échelle de mesure et non la seule nature numérique de la colonne.
+
+## Mesures de tendance centrale
+
+Le **mode** est la valeur la plus fréquente. Une distribution peut être unimodale, multimodale, ou ne pas avoir de mode si toutes les valeurs sont distinctes. `pd.Series.mode()` renvoie toutes les valeurs ex aequo, ce qui évite de choisir arbitrairement l'une d'elles. Le mode est le seul indicateur central disponible pour une variable nominale.
+
+La **médiane** est la valeur qui partage l'échantillon en deux moitiés : pour un effectif impair, c'est la valeur centrale après tri ; pour un effectif pair, c'est la moyenne des deux valeurs centrales. Elle est robuste aux valeurs aberrantes, car déplacer extrêmement une seule observation ne change pas le rang médian. La **moyenne arithmétique** est la somme des observations divisée par leur nombre (`np.mean`) ; elle utilise toute l'information numérique mais est attirée par les valeurs extrêmes.
+
+La **moyenne pondérée** (`np.average(x, weights=w)`) intervient lorsque les observations n'ont pas le même poids : note moyenne pondérée par les coefficients des matières, prix moyen pondéré par les volumes vendus. La **moyenne géométrique** (`scipy.stats.gmean`) s'impose pour les taux de croissance et les rendements composés, car elle multiplie les facteurs au lieu de les additionner. Un rendement de plus 10 %, puis moins 10 %, puis plus 20 % donne une moyenne arithmétique de 6,67 %, alors que la richesse réelle est multipliée par `1,1 * 0,9 * 1,2 = 1,188` : le taux annuel composé équivalent est la racine cubique de 1,188 moins 1, soit environ 5,91 %. La moyenne arithmétique surestime donc la performance réelle.
+
+```python title="tendance_centrale.py"
+import numpy as np
+import pandas as pd
+from scipy.stats import gmean
+
+notes = np.array([14, 16, 12, 18, 10])
+coefficients = np.array([2, 4, 3, 5, 1])
+s = pd.Series([12, 15, 15, 18, 90])
+
+mode_pandas = s.mode().tolist()
+mediane_np = np.median(s)
+moyenne_np = np.mean(s)
+moy_ponderee = np.average(notes, weights=coefficients)
+facteurs = np.array([1.10, 0.90, 1.20])
+taux_arith = (facteurs - 1).mean() * 100
+taux_geo = (gmean(facteurs) - 1) * 100
+
+print(f"Mode Pandas : {mode_pandas}, médiane NumPy : {mediane_np}")
+print(f"Moyenne NumPy : {moyenne_np:.2f}, médiane Pandas : {s.median():.2f}")
+print(f"Moyenne pondérée : {moy_ponderee:.2f}")
+print(f"Taux annuel arithmétique : {taux_arith:.2f} %")
+print(f"Taux annuel géométrique : {taux_geo:.2f} %")
+print(f"Facteur de croissance composé : {np.prod(facteurs):.3f}")
+```
+
+La présence d'une valeur de 90 dans l'échantillon `s` fait passer la moyenne à 30 alors que la médiane reste à 15 : c'est la démonstration la plus directe de la sensibilité de la moyenne aux valeurs extrêmes. En distribution symétrique, moyenne et médiane coïncident ; lorsque la queue s'étire vers les grandes valeurs (asymétrie à droite), la moyenne dépasse la médiane, qui dépasse généralement le mode ; l'ordre s'inverse pour une asymétrie à gauche.
+
+## Mesures de dispersion et degrés de liberté
+
+L'**étendue** est l'écart entre la valeur maximale et la valeur minimale : elle est simple mais entièrement déterminée par les deux observations extrêmes. L'**écart interquartile** (`IQR`), écart entre le troisième et le premier quartile, décrit l'amplitude du cœur central de 50 % des observations et résiste aux aberrants. La **variance** mesure la moyenne des carrés des écarts à la moyenne. Pour un échantillon de `n` valeurs `x_i` de moyenne `x_bar`, on distingue :
+
+- la variance empirique de la population calculée sur les `n` observations, avec diviseur `n` (`ddof=0`) ;
+- la variance dite corrigée, estimant celle d'une population à partir d'un échantillon, avec diviseur `n - 1` (`ddof=1`).
+
+Le passage de `n` à `n moins 1` correspond aux **degrés de liberté** et à la **correction de Bessel**. Une fois la moyenne estimée sur l'échantillon, seules `n moins 1` déviations sont libres : la dernière est imposée par la contrainte que la somme des écarts à la moyenne vaut zéro. Diviser par `n` sous estime systématiquement la variance populationnelle ; `np.var(..., ddof=1)` et `pd.Series.var()` (qui utilise `ddof=1` par défaut) corrigent ce biais.
+
+Vérifions à la main sur quatre valeurs `[2, 4, 6, 8]` : la moyenne vaut 5, les écarts valent moins 3, moins 1, 1 et 3, leurs carrés 9, 1, 1 et 9, et leur somme 20. La variance avec `n` vaut donc 5, tandis que la variance corrigée vaut 20 divisé par 3, soit 6,667. L'écart type (`np.std(..., ddof=1)`) est la racine carrée de la variance corrigée, soit environ 2,582 : il revient dans l'unité d'origine des données, contrairement à la variance exprimée en unité au carré.
+
+Le **coefficient de variation** `CV` est le rapport de l'écart type à la moyenne, souvent exprimé en pourcentage. Il rend comparables des dispersions d'unités ou d'ordres de grandeur différents. Un salaire mensuel moyen de 2 800 000 francs avec un écart type de 280 000 francs a un `CV` de 10 %, tandis qu'un délai de livraison moyen de 30 minutes avec un écart type de 9 minutes a un `CV` de 30 % : la livraison est proportionnellement trois fois plus irrégulière que le salaire.
+
+```python title="dispersion_bessel.py"
+import numpy as np
+import pandas as pd
+
+x = np.array([2, 4, 6, 8])
+moy = x.mean()
+somme_carres = np.sum((x - moy) ** 2)
+var_n = somme_carres / len(x)
+var_corrigee = somme_carres / (len(x) - 1)
+
+salaires = np.array([2800000, 2950000, 2650000, 3100000, 2500000, 2850000])
+delais = np.array([24, 35, 28, 42, 22, 29])
+cv_salaires = salaires.std(ddof=1) / salaires.mean() * 100
+cv_delais = delais.std(ddof=1) / delais.mean() * 100
+
+print(f"Somme des carrés : {somme_carres}, moyenne : {moy:.1f}")
+print(f"Variance ddof=0 : {var_n:.3f}, ddof=1 : {var_corrigee:.3f}")
+print(f"NumPy ddof=0 : {np.var(x, ddof=0):.3f}, Pandas : {pd.Series(x).var():.3f}")
+print(f"Écart type corrigé : {np.std(x, ddof=1):.3f}")
+print(f"CV salaires : {cv_salaires:.1f} %, CV délais : {cv_delais:.1f} %")
+```
+
+## Quantiles, percentiles et lecture de describe
+
+Un quantile découpe une distribution ordennée en parts égales : les quartiers (25 %, 50 %, 75 %), les déciles (10 %, 20 % et ainsi de suite) et les centiles ou percentiles (1 % à 99 %). `np.percentile(x, [25, 50, 75])` et `np.quantile(x, [0.25, 0.50, 0.75])` renvoient les mêmes valeurs ; le paramètre `method='linear'` (défaut) interpole linéairement entre les deux observations encadrant le rang recherché. Le **rang centile** d'une observation est la proportion d'observations qui lui sont inférieures ou égales : il se calcule avec `np.mean(x <= valeur) * 100`.
+
+Les cinq nombres récapitulatifs (minimum, `Q1`, médiane, `Q3`, maximum) forment la base du boxplot étudié précédemment. `df.describe()` les affiche enrichis de la moyenne, de l'écart type et de l'effectif :
+
+| Ligne de describe | Lecture |
+| --- | --- |
+| `count` | Nombre de valeurs non manquantes, à comparer à la taille du DataFrame |
+| `mean` | Moyenne arithmétique, sensible aux aberrants |
+| `std` | Écart type échantillonal avec `ddof=1` |
+| `min` et `max` | Étendue, très sensible aux valeurs extrêmes |
+| `25 %`, `50 %`, `75 %` | Premier quartile, médiane, troisième quartile |
+| Écart entre `75 %` et `25 %` | IQR, dispersion du cœur de la distribution |
+
+```python title="quantiles_describe.py"
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(42)
+delais = rng.gamma(3, 6, 1200)
+df = pd.DataFrame({"delai": delais, "score": rng.normal(70, 10, 1200)})
+q1, med, q3 = np.percentile(df["delai"], [25, 50, 75])
+q1_bis = np.quantile(df["delai"], 0.25, method='linear')
+rang_centile = np.mean(df["delai"] <= 30) * 100
+
+print(f"NP percentile Q1 Q2 Q3 : {q1:.2f}, {med:.2f}, {q3:.2f}")
+print(f"NP quantile Q1 : {q1_bis:.2f}, IQR : {q3 - q1:.2f}")
+print(f"Rang centile de 30 minutes : {rang_centile:.1f} %")
+print(df["delai"].describe().round(2).to_string())
+```
+
+La concordance entre `percentile` et `quantile`, puis entre la médiane de `describe()` et `np.median`, valide la compréhension des rangs. Si `count` est inférieur au nombre de lignes du DataFrame, des valeurs manquantes sont présentes et doivent être traitées avant toute interprétation.
+
+## Forme de la distribution : asymétrie et aplatissement
+
+L'**asymétrie** (*skewness*) quantifie le défaut de symétrie autour de la moyenne. Un coefficient strictement positif indique une queue étirée vers les grandes valeurs (asymétrie à droite, fréquente pour les revenus ou les délais), un coefficient strictement négatif une queue vers les petites valeurs (asymétrie à gauche, fréquente pour des scores plafonnés à 100). `scipy.stats.skew(x, bias=False)` applique une correction pour la taille de l'échantillon : le paramètre `bias=False` est préférable sur petits échantillons, car la version corrigée diverge moins de zéro sous une loi symétrique.
+
+L'**aplatissement** (*kurtosis*) décrit l'épaisseur des queues et le poids des valeurs extrêmes. Piège classique : `scipy.stats.kurtosis` renvoie par défaut l'**excès de kurtosis**, c'est à dire la valeur du coefficient moins 3, choisie pour que la loi normale donne exactement 0. Un excès positif signale des queues plus épaisses que la normale et un risque accru d'événements rares ; un excès négatif signale une distribution plus plate aux queues légères.
+
+Pour une loi normale de moyenne `mu` et d'écart type `sigma`, la **règle empirique** affirme qu'environ 68 % des observations tombent dans l'intervalle entre `mu moins sigma` et `mu plus sigma`, 95 % dans celui à deux écarts types, et 99,7 % dans celui à trois écarts types. Le code suivant vérifie cette règle sur 100 000 tirages et compare trois formes de distributions.
+
+```python title="forme_distributions.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import skew, kurtosis
+
+rng = np.random.default_rng(42)
+normale = rng.normal(50, 10, 100000)
+a_droite = rng.gamma(2.5, 8, 100000)
+a_gauche = 100 - rng.gamma(2.5, 8, 100000)
+
+for nom, x in [("Symétrique", normale), ("Queue à droite", a_droite),
+               ("Queue à gauche", a_gauche)]:
+    print(f"{nom} : moyenne {x.mean():.1f}, médiane {np.median(x):.1f}, "
+          f"skew {skew(x, bias=False):.2f}, excès kurtosis {kurtosis(x):.2f}")
+
+for k in (1, 2, 3):
+    part = np.mean(np.abs(normale - normale.mean()) <= k * normale.std()) * 100
+    print(f"Dans plus ou moins {k} écart type : {part:.2f} %")
+
+fig, axes = plt.subplots(1, 3, figsize=(9, 4.5), sharey=True)
+for ax, (nom, x), couleur in zip(axes,
+        [("Symétrique", normale), ("Asymétrie à droite", a_droite),
+         ("Asymétrie à gauche", a_gauche)],
+        ['#6439ff', '#4f75ff', '#00ccdd']):
+    ax.hist(x, bins=50, density=True, color=couleur, edgecolor='white', alpha=0.85)
+    ax.axvline(np.mean(x), color='#111111', linestyle='--', linewidth=1.5)
+    ax.axvline(np.median(x), color='#7cf5ff', linestyle=':', linewidth=2)
+    ax.set_title(nom)
+    ax.set_xlabel("Valeur")
+axes[0].set_ylabel("Densité")
+plt.tight_layout()
+plt.show()
+```
+
+Sur le panneau symétrique, moyenne et médiane se superposent ; sur le panneau à droite, la moyenne est décalée vers la queue ; sur le panneau à gauche, elle est tirée vers les petites valeurs. La ligne noire en pointillés représente la moyenne et la ligne cyan en pointillés fins la médiane.
+
+## Choisir ses indicateurs selon la forme des données
+
+Résumer un jeu de données revient à faire un choix statistique, pas à recopier un tableau. Si la distribution est symétrique et sans aberrants, la paire moyenne et écart type est efficace et sert de base aux modèles paramétriques. Si la distribution est asymétrique, tronquée ou contaminée par des valeurs extrêmes, la paire **médiane et IQR** décrit mieux le cas typique et la dispersion réelle. Une transformation logarithmique (`np.log1p`) peut réduire une asymétrie à droite marquée et rendre les écarts plus comparables avant une modélisation linéaire, à condition de pouvoir interpréter les résultats en échelle logarithmique.
+
+| Situation | Tendance centrale | Dispersion | Transformation utile |
+| --- | --- | --- | --- |
+| Distribution symétrique, sans aberrants | Moyenne | Écart type | Aucune |
+| Asymétrie à droite, revenus ou délais | Médiane | IQR | Logarithme |
+| Asymétrie à gauche, scores plafonnés | Médiane | IQR | Symétrisation ou redistribution |
+| Valeurs aberrantes confirmées | Médiane | IQR | Traitement ciblé des aberrants |
+| Comparaison d'unités différentes | Coefficient de variation | CV en pourcentage | Mise à l'échelle |
+
+```python title="transformation_log.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import skew
+
+rng = np.random.default_rng(42)
+revenus = rng.lognormal(mean=7.5, sigma=0.8, size=5000)
+log_revenus = np.log(revenus)
+
+print(f"Skew brut : {skew(revenus, bias=False):.3f}")
+print(f"Skew après logarithme : {skew(log_revenus, bias=False):.3f}")
+print(f"Médiane brute : {np.median(revenus):.0f}, moyenne brute : {revenus.mean():.0f}")
+print(f"IQR brut : {np.subtract(*np.percentile(revenus, [75, 25])):.0f}")
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+axes[0].hist(revenus, bins=45, color='#6439ff', edgecolor='white')
+axes[0].axvline(np.median(revenus), color='#00ccdd', linewidth=2, label="Médiane")
+axes[0].axvline(revenus.mean(), color='#111111', linestyle='--', label="Moyenne")
+axes[0].set_title("Revenus bruts, asymétrie à droite")
+axes[0].set_xlabel("Revenu")
+axes[0].legend()
+axes[1].hist(log_revenus, bins=45, color='#4f75ff', edgecolor='white')
+axes[1].set_title("Revenus après logarithme népérien")
+axes[1].set_xlabel("Logarithme du revenu")
+plt.tight_layout()
+plt.show()
+```
+
+Le passage au logarithme rapproche la moyenne de la médiane et réduit fortement le coefficient d'asymétrie : la distribution devient plus adaptée à des méthodes qui supposent une erreur symétrique.
+
+## Pièges classiques et bonnes pratiques
+
+- Calculer une moyenne sur une variable nominale ou ordinale codée en chiffres : le résultat est numériquement calculable mais métier absurde.
+- Oublier `ddof=1` pour estimer la variance d'une population à partir d'un échantillon, ou l'inverse : `np.var` utilise `ddof=0` par défaut tandis que `pd.Series.var` utilise `ddof=1`.
+- Interpréter l'excès de kurtosis comme une kurtosis absolue : la loi normale vaut 0 avec `scipy.stats.kurtosis` et 3 avec la définition non corrigée.
+- Résumer une distribution asymétrique par sa seule moyenne : elle peut être supérieure à la valeur de 75 % des observations.
+- Appliquer `np.log` à des valeurs nulles ou négatives : `np.log1p` gère les zéros, mais impose que les valeurs soient supérieures ou égales à zéro.
+- Confondre écart type et coefficient de variation : seul le second autorise une comparaison entre unités ou ordres de grandeur différents.
+
+<Callout type="warn">
+La moyenne d'un rendement annuel n'est pas le rendement composé. Sur une séquence de taux variables, utilisez la moyenne géométrique des facteurs de croissance, sinon vous surestimez systématiquement le résultat réel.
+</Callout>
+
+<Callout type="tip">
+Avant de choisir un indicateur, affichez l'histogramme et comparez moyenne, médiane et écart interquartile. Si la moyenne s'éloigne nettement de la médiane, privilégiez la médiane et l'IQR dans votre restitution métier.
+</Callout>
+
+## Résumé du chapitre
+
+| Indicateur | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| Mode | Valeur la plus fréquente | `pd.Series(x).mode()` |
+| Médiane | Valeur centrale robuste | `np.median(x)` |
+| Moyenne | Centre sensible aux extrêmes | `np.mean(x)` |
+| Moyenne pondérée | Centre avec poids inégaux | `np.average(x, weights=w)` |
+| Moyenne géométrique | Taux composés | `gmean(facteurs)` |
+| Variance corrigée | Dispersion au carré, `ddof=1` | `np.var(x, ddof=1)` |
+| Écart type | Dispersion dans l'unité initiale | `np.std(x, ddof=1)` |
+| Coefficient de variation | Dispersion relative | `x.std(ddof=1) / x.mean() * 100` |
+| Quantiles | Rangs et cinq nombres | `np.percentile(x, [25, 50, 75])` |
+| Skew | Sens et force de l'asymétrie | `skew(x, bias=False)` |
+| Excès de kurtosis | Épaisseur des queues | `kurtosis(x)` |
+
+Points essentiels à retenir :
+
+- Le type de variable commande les indicateurs autorisés avant même tout calcul.
+- La moyenne et l'écart type décrivent bien les distributions symétriques ; la médiane et l'IQR résistent aux asymétries et aux aberrants.
+- La correction de Bessel (`ddof=1`) compense l'estimation de la moyenne sur l'échantillon et évite de sous estimer la variance populationnelle.
+- Le skew signe l'asymétrie et l'excès de kurtosis mesure les queues, la loi normale servant de référence à 0 pour ce dernier.
+
+Le livrable de ce chapitre est un **Analyseur statistique complet**. À l'issue de ce module, vous savez qualifier une variable, calculer et comparer les indicateurs centraux et de dispersion, lire un `describe()`, diagnostiquer la forme d'une distribution et justifier le choix d'une transformation ou d'un résumé robuste.
+
+## Exercices d'application
+
+<Exercise n="1" title="Panier moyen pondéré par volumes" level="Échauffement">
+
+Une entreprise vend quatre offres aux prix unitaires 120, 250, 480 et 900, avec les volumes respectifs 400, 180, 60 et 20. Calculez le prix moyen simple et le prix moyen pondéré par les volumes, puis expliquez pourquoi ces deux nombres diffèrent fortement. Ajoutez le mode, la médiane et l'écart interquartile des prix unitaires.
+
+</Exercise>
+
+<Solution>
+
+La moyenne simple donne le même poids à chaque offre, quelle que soit sa fréquence de vente, tandis que la moyenne pondérée reflète le prix réellement payé par le volume écoulé. Les offres peu chères dominent les ventes, ce qui rapproche le prix moyen pondéré du prix le plus bas.
+
+```python title="correction_1.py"
+import numpy as np
+import pandas as pd
+
+prix = np.array([120, 250, 480, 900])
+volumes = np.array([400, 180, 60, 20])
+moy_simple = np.mean(prix)
+moy_ponderee = np.average(prix, weights=volumes)
+mode_prix = pd.Series(prix).mode().tolist()
+mediane = np.median(prix)
+q1, q3 = np.percentile(prix, [25, 75])
+
+print(f"Moyenne simple : {moy_simple:.2f}")
+print(f"Moyenne pondérée : {moy_ponderee:.2f}")
+print(f"Mode : {mode_prix}, médiane : {mediane:.2f}, IQR : {q3 - q1:.2f}")
+print(f"Part des ventes à 120 : {volumes[0] / volumes.sum() * 100:.1f} %")
+```
+
+La moyenne simple vaut 437,50 alors que la moyenne pondérée vaut environ 222,45 : 66,7 % des volumes portent sur l'offre à 120, ce qui écrase la moyenne réelle vers le bas.
+</Solution>
+
+<Exercise n="2" title="Diagnostic complet d'un délai de traitement" level="Application">
+
+Simulez 2000 délais selon une loi log normale avec `rng.lognormal(2.8, 0.7, 2000)`. Calculez la moyenne, la médiane, l'écart type corrigé, l'IQR, le coefficient de variation, le skew corrigé et l'excès de kurtosis. Comparez vos calculs NumPy et SciPy avec `pd.Series.describe()`, puis déterminez le rang centile d'un délai de 25 minutes et les cinq nombres récapitulatifs.
+
+</Exercise>
+
+<Solution>
+
+La loi log normale produit une asymétrie à droite marquée : la moyenne dépasse la médiane, le skew est nettement positif et l'excès de kurtosis révèle des queues épaisses. Le rang centile se calcule par la proportion d'observations inférieures ou égales à la valeur considérée.
+
+```python title="correction_2.py"
+import numpy as np
+import pandas as pd
+from scipy.stats import skew, kurtosis
+
+rng = np.random.default_rng(42)
+x = rng.lognormal(2.8, 0.7, 2000)
+s = pd.Series(x)
+q1, med, q3 = np.percentile(x, [25, 50, 75])
+
+print(f"Moyenne : {x.mean():.2f}, médiane : {med:.2f}")
+print(f"Écart type ddof=1 : {x.std(ddof=1):.2f}, Pandas : {s.std():.2f}")
+print(f"IQR : {q3 - q1:.2f}, CV : {x.std(ddof=1) / x.mean() * 100:.1f} %")
+print(f"Skew : {skew(x, bias=False):.3f}, excès kurtosis : {kurtosis(x):.3f}")
+print(f"Cinq nombres : {x.min():.2f}, {q1:.2f}, {med:.2f}, {q3:.2f}, {x.max():.2f}")
+print(f"Rang centile de 25 : {np.mean(x <= 25) * 100:.1f} %")
+print(s.describe().round(2).to_string())
+```
+
+La moyenne est nettement supérieure à la médiane et le skew corrigé est largement positif : pour rendre compte du délai typique, la médiane et l'IQR doivent être préférés à la moyenne et à l'écart type.
+</Solution>
+
+<Exercise n="3" title="Comparer deux populations et corriger l'asymétrie" level="Approfondissement">
+
+Deux sites ont des délais moyens proches mais des profils différents : le site A suit une loi gamma de forme 4 et d'échelle 6, le site B suit une loi log normale de paramètres 2,6 et 0,9, tous deux sur 3000 observations. Calculez pour chaque site moyenne, médiane, écart type, IQR, CV et skew, puis tracez un histogramme côte à côte en échelle logarithmique des valeurs (`np.log1p`) et commentez l'effet de la transformation sur l'asymétrie.
+
+</Exercise>
+
+<Solution>
+
+On compare d'abord les indicateurs bruts, puis on applique `np.log1p` aux deux échantillons et on recalcule le skew pour mesurer objectivement la réduction de l'asymétrie. Le CV permet de comparer la dispersion relative de deux sites dont les niveaux moyens diffèrent.
+
+```python title="correction_3.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import skew
+
+rng = np.random.default_rng(42)
+a = rng.gamma(4, 6, 3000)
+b = rng.lognormal(2.6, 0.9, 3000)
+
+for nom, x in [("Site A", a), ("Site B", b)]:
+    q1, med, q3 = np.percentile(x, [25, 50, 75])
+    print(f"{nom} : moyenne {x.mean():.1f}, médiane {med:.1f}, "
+          f"écart type {x.std(ddof=1):.1f}, IQR {q3 - q1:.1f}, "
+          f"CV {x.std(ddof=1) / x.mean() * 100:.1f} %, skew {skew(x, bias=False):.2f}")
+    print(f"{nom} : skew après log1p {skew(np.log1p(x), bias=False):.2f}")
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+for ax, (nom, x), couleur in zip(axes, [("Site A", a), ("Site B", b)],
+                                 ['#6439ff', '#00ccdd']):
+    ax.hist(np.log1p(x), bins=40, density=True, color=couleur, edgecolor='white')
+    ax.set_title(f"{nom}, délais après log1p")
+    ax.set_xlabel("Logarithme du délai")
+    ax.set_ylabel("Densité")
+plt.tight_layout()
+plt.show()
+```
+
+Malgré des moyennes voisines, le site B est plus dispersé relativement et plus asymétrique ; le passage au logarithme réduit fortement le skew des deux sites et rend les distributions plus comparables.
+</Solution>

@@ -180,6 +180,32 @@ Utilisez une base de test, jamais une base personnelle ou de production. Les op�
 Ne déployez pas directement XAMPP sur Internet. Une production exige une configuration serveur dédiée, HTTPS, secrets hors du webroot, mises à jour de sécurité, sauvegardes et affichage d'erreurs désactivé.
 </Callout>
 
+## Transformer le cahier des charges en scénarios
+
+Le projet final relie formulaires, sessions, SQL et affichage HTML. Avant le code, écrivez les parcours : consulter le catalogue, rechercher un livre, créer un compte, se connecter, emprunter et rendre. Pour chaque parcours, indiquez qui peut agir, quelles données sont nécessaires et ce qui doit arriver si une étape échoue.
+
+### Définir les invariants
+
+- Un compte est identifié de manière unique par son adresse validée.
+- Un livre possède un titre non vide et un identifiant stable.
+- Un utilisateur ne peut pas emprunter un livre déjà indisponible.
+- Un visiteur non connecté ne peut pas déclencher une action réservée.
+- Une modification n'est annoncée qu'après la confirmation de la base.
+
+Le cas « la page de connexion est cachée » n'est pas une règle d'autorisation. Une requête directe doit aussi être refusée côté serveur.
+
+### Relier les couches
+
+Le formulaire envoie une requête; le contrôleur vérifie la méthode, la session et les données; le service applique la règle métier; PDO exécute une requête préparée; la réponse rend un message échappé ou redirige. Chacune de ces étapes peut échouer et doit avoir un résultat lisible.
+
+Pour une réservation, utilisez une transaction si plusieurs écritures doivent rester atomiques. Contrôlez les conflits concurrents, par exemple deux personnes qui tentent d'emprunter le même livre au même moment. La règle doit être protégée par la base, et pas seulement par l'état visible du bouton.
+
+### Scénarios de vérification
+
+Testez un compte invalide, un mauvais mot de passe, un jeton CSRF absent, un identifiant de livre inconnu, une saisie trop longue, un livre déjà emprunté et une base indisponible. Dans chacun de ces cas, vérifiez que le message ne révèle pas de secret et que l'état persistant n'a pas été modifié partiellement.
+
+Une démonstration réussie ne doit pas dépendre de données ajoutées manuellement sans documentation. Fournissez un schéma, un jeu de données de test et des étapes de démarrage reproductibles pour Windows et XAMPP.
+
 ## Erreurs fréquentes
 
 **Utiliser `root` et un mot de passe vide hors du poste local**

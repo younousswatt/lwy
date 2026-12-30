@@ -95,8 +95,15 @@ Un script Python est un fichier avec l'extension `.py` contenant du code Python.
 
 ```python
 # mon_premier_script.py
-print("Bonjour, monde !")
-print("Bienvenue dans le cours Python.")
+nom = "Younouss Watt"
+ville = "Dakar"
+print(f"Bonjour, je m'appelle {nom}.")
+print(f"Je vis et j'étudie à {ville}, au Sénégal.")
+```
+
+```output
+Bonjour, je m'appelle Younouss Watt.
+Je vis et j'étudie à Dakar, au Sénégal.
 ```
 
 **Exécution du script** :
@@ -508,32 +515,7 @@ Créez un script de calcul simple qui :
 Gérez le cas où l'utilisateur entre une opération invalide.
 </Exercise>
 
-<Solution>
-```python
-nombre1 = input("Premier nombre : ")
-nombre2 = input("Deuxième nombre : ")
-operation = input("Opération (+, -, *, /) : ")
 
-nombre1 = float(nombre1)
-nombre2 = float(nombre2)
-
-if operation == "+":
-    resultat = nombre1 + nombre2
-elif operation == "-":
-    resultat = nombre1 - nombre2
-elif operation == "*":
-    resultat = nombre1 * nombre2
-elif operation == "/":
-    if nombre2 != 0:
-        resultat = nombre1 / nombre2
-    else:
-        resultat = "Erreur : division par zéro"
-else:
-    resultat = "Opération invalide"
-
-print(f"Résultat : {resultat}")
-```
-</Solution>
 
 ## Livrable
 
@@ -573,3 +555,15 @@ Créez un script de calcul simple en Python. Le script doit inclure :
 - [Python.org Tutorial](https://docs.python.org/3/tutorial/) : Tutoriel officiel de Python.
 - [PEP 8 Style Guide](https://peps.python.org/pep-0008/) : Guide de style officiel pour Python.
 - [Automate the Boring Stuff with Python](https://automatetheboringstuff.com/) : Livre gratuit sur Python pour débutants.
+
+## Installation et premier lancement sous Windows
+
+Dans PowerShell, verifiez le lanceur Python puis executez votre fichier depuis son dossier :
+
+```powershell
+py --version
+Set-Location "$HOME\Documents\python-cours"
+py .\bonjour.py
+```
+
+Si `py` n'est pas reconnu, installez Python depuis python.org en laissant le lanceur Python actif, puis rouvrez PowerShell. Dans VS Code, selectionnez l'interpreteur avec `Ctrl+Shift+P`, puis **Python: Select Interpreter**.

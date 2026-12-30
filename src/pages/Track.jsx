@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { useParams } from 'react-router-dom';
 import { getTrackBySlug, TRACKS } from '../data/tracks.js';
-import { getModulesByTrack, sectionsFromModules, sectionLabel } from '../data/modules.js';
+import { getModulesByTrack, isModuleAvailable, sectionsFromModules, sectionLabel } from '../data/modules.js';
 import TrackGrid from '../components/tracks/TrackGrid.jsx';
 import ModuleList from '../components/modules/ModuleList.jsx';
 import ModuleCard from '../components/modules/ModuleCard.jsx';
 import Badge from '../components/ui/Badge.jsx';
 import FadeIn from '../components/ui/FadeIn.jsx';
+import Button from '../components/ui/Button.jsx';
 
 export default function Track() {
   const { track } = useParams();
@@ -21,13 +21,19 @@ export default function Track() {
   );
   const filterItems = [
     { id: 'all', label: 'Tous' },
-    ...sectionsFromModules(modules).map((id) => ({ id, label: sectionLabel(id) })),
+    ...sectionsFromModules(modules).map((id) => {
+      const sectionModules = modules.filter((module) => module.section === id);
+      const upcoming = sectionModules.every((module) => !isModuleAvailable(module));
+      return { id, label: `${upcoming ? 'À venir : ' : ''}${sectionLabel(id)}` };
+    }),
   ];
+  const availableCount = filteredModules.filter(isModuleAvailable).length;
+  const upcomingCount = filteredModules.length - availableCount;
 
   if (isTrackIndex) {
     const availableTracks = TRACKS.filter((item) => item.status === 'available');
     const availableModules = availableTracks.reduce(
-      (total, item) => total + getModulesByTrack(item.slug).length,
+      (total, item) => total + getModulesByTrack(item.slug).filter(isModuleAvailable).length,
       0,
     );
 
@@ -56,9 +62,7 @@ export default function Track() {
         <div className="track-coming-soon">
           <h2>Parcours non trouvé</h2>
           <p>Ce parcours n'existe pas.</p>
-          <Link className="text-link" to="/parcours" style={{ marginTop: '16px', display: 'inline-block' }}>
-            Retour aux parcours <ArrowRight size={16} />
-          </Link>
+          <Button to="/parcours" style={{ marginTop: '16px' }}>Revenir aux parcours</Button>
         </div>
       </div>
     );
@@ -96,8 +100,9 @@ export default function Track() {
         ))}
       </div>
       <div className="track-summary">
-        <Badge>{filteredModules.length} {filteredModules.length === 1 ? 'module' : 'modules'}</Badge>
-        <p>Chaque fiche précise les objectifs, les prérequis et le livrable attendu.</p>
+        <Badge>{availableCount} {availableCount === 1 ? 'module disponible' : 'modules disponibles'}</Badge>
+        {upcomingCount > 0 && <Badge className="badge-muted">{upcomingCount} à venir</Badge>}
+        <p>Chaque fiche présente son contenu et ses prérequis. Les modules à venir ne sont pas encore accessibles.</p>
       </div>
       {section === 'all' ? (
         <ModuleList modules={filteredModules} trackSlug={track} />

@@ -102,6 +102,53 @@ Pour un vecteur et des versions plus anciennes, l'idiome erase-remove demeure pe
 Choisissez d'abord le bon conteneur, puis utilisez l'algorithme standard qui exprime l'opération. Évitez de modifier la taille d'un conteneur dans une boucle dont les itérateurs peuvent être invalidés.
 </Callout>
 
+## Associer le conteneur à l'opération
+
+Un conteneur est une structure qui organise des objets; le choix dépend des opérations attendues. `std::vector` stocke une séquence contiguë et convient à la plupart des listes. `std::map` garde des clés ordonnées, tandis que `std::unordered_map` privilégie une recherche moyenne rapide sans ordre déterministe.
+
+Pour compter les livres par catégorie, une table de correspondance exprime directement la relation clé/valeur :
+
+```cpp
+#include <string>
+#include <unordered_map>
+
+std::unordered_map<std::string, int> comptes;
+++comptes["roman"];
+comptes["essai"] += 2;
+```
+
+`operator[]` crée une entrée absente avec une valeur initialisée. C'est utile pour compter, mais cela peut être un contre-exemple lors d'une simple lecture : demander une clé absente modifie alors la table. Utilisez `find` ou `at` lorsque l'absence doit rester une absence.
+
+### Itérateurs et invalidation
+
+Un itérateur désigne un élément dans un conteneur et permet de parcourir ses valeurs. Il n'est pas nécessairement une adresse stable. Une insertion dans un `vector` peut réallouer son stockage; les références et itérateurs précédents peuvent alors devenir invalides.
+
+```cpp
+#include <iostream>
+#include <vector>
+
+std::vector<int> notes{12, 15, 17};
+for (const int note : notes) {
+    std::cout << note << '\n';
+}
+```
+
+Cette boucle par valeur copie chaque petit entier. Pour des objets lourds, préférez `const auto&`. Ne conservez pas un itérateur au-delà d'une opération qui pourrait invalider les références.
+
+### Algorithmes et prédicats
+
+Les algorithmes standards séparent l'action de la structure. `std::find_if` cherche le premier élément qui respecte un prédicat; `std::sort` trie une plage. Le prédicat doit être cohérent et ne doit pas modifier la collection pendant l'algorithme.
+
+```cpp
+#include <algorithm>
+
+const auto premierLivreDisponible = std::find_if(
+    livres.begin(), livres.end(),
+    [](const Livre& livre) { return livre.disponible(); });
+```
+
+Avant l'utilisation, vérifiez `premierLivreDisponible != livres.end()`. `end()` marque la fin de la plage; ce n'est pas un élément à déréférencer.
+
 ## Erreurs fréquentes
 
 **Utiliser `operator[]` pour une lecture incertaine**
@@ -149,3 +196,9 @@ Une insertion qui augmente la capacité peut invalider l'itérateur courant et c
 ## Livrable
 
 Un analyseur de résultats qui combine conteneurs associatifs, séquences et algorithmes standards, avec complexité et limites documentées.
+
+## Tester les algorithmes STL sous Windows
+
+Enregistrez le programme dans `algorithmes.cpp`, puis compilez-le dans PowerShell avec les avertissements actives : `g++ .\algorithmes.cpp -std=c++20 -Wall -Wextra -o .\algorithmes.exe`. Lancez ensuite `.\algorithmes.exe`.
+
+Pour verifier un algorithme, utilisez un conteneur vide, un element, des doublons et plusieurs elements. Si GCC n'est pas trouve, verifiez `g++ --version`, le `PATH` et le terminal utilise avant de modifier le code.

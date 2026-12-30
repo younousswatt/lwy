@@ -137,6 +137,46 @@ Les outils de test intégrés dépendent de la version Angular et du générateu
 L'injection de dépendances est un mécanisme de composition, pas une raison de transformer chaque fonction en service. Créez un service lorsqu'une responsabilité est partagée, a un cycle de vie utile ou dépend d'une ressource externe.
 </Callout>
 
+## Suivre le trajet d'une dépendance
+
+Un service regroupe une responsabilité réutilisable, par exemple l'accès aux livres. L'injection de dépendances signifie que le framework fournit à un composant les objets dont il a besoin, au lieu de les construire lui-même avec `new`. Le composant reste ainsi indépendant du mode de création concret.
+
+```typescript
+import { Injectable, inject } from "@angular/core";
+
+@Injectable({ providedIn: "root" })
+export class LivreService {
+  private readonly livres = ["Une si longue lettre", "L'Aventure ambiguë"];
+
+  lister(): readonly string[] {
+    return this.livres;
+  }
+}
+```
+
+`providedIn: "root"` demande une instance partagée à l'échelle de l'application. `readonly` protège ici la référence retournée; cela ne rend pas magiquement chaque élément profondément immuable.
+
+```typescript
+export class ListeLivresComponent {
+  private readonly livreService = inject(LivreService);
+  readonly livres = this.livreService.lister();
+}
+```
+
+Le composant dépend de `LivreService`, pas d'une base de données particulière. Dans un test, on peut fournir une version de remplacement qui renvoie un jeu de données déterministe.
+
+### Contre-exemple : service utilisé comme sac global
+
+Un service géant avec données, règles métier, navigation, affichage de notifications et accès réseau rend les changements difficiles à localiser. Séparez les responsabilités cohérentes et définissez l'API nécessaire aux consommateurs.
+
+À l'inverse, créer un service pour une constante utilisée une seule fois peut ajouter une couche sans bénéfice. Le service est justifié lorsqu'il centralise une opération, un état partagé ou une intégration remplaçable.
+
+### Portée et durée de vie
+
+Un fournisseur `root` vit généralement tant que l'application. Un fournisseur déclaré au niveau d'un composant peut créer une instance propre à cette branche de l'arbre. La portée change donc le partage d'état : deux composants n'utilisent pas forcément la même instance si chacun redéclare le fournisseur.
+
+Avant de modifier une portée, dessinez qui doit partager l'état. Un état local d'écran n'a pas nécessairement besoin d'être global, tandis qu'un panier partagé entre plusieurs routes ne doit pas être dupliqué par accident.
+
 ## Erreurs fréquentes
 
 **Rendre le signal d'état public et modifiable**

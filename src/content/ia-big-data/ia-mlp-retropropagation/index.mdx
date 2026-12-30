@@ -1,0 +1,767 @@
+# Perceptron multicouche et rétropropagation
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous saurez :
+
+* Décrire l'architecture d'un perceptron multicouche et calculer son nombre de paramètres.
+* Implémenter une propagation vers l'avant vectorisée avec NumPy sur un mini batch.
+* Expliquer la règle de la chaîne et la rétropropagation du gradient couche par couche.
+* Vérifier numériquement des gradients par différences finies pour déboguer un réseau.
+* Construire une classe MLP en NumPy pur capable d'apprendre sur un jeu non linéaire.
+* Choisir une initialisation et un optimiseur adaptés pour stabiliser l'entraînement.
+
+## Prérequis
+
+Ce chapitre s'appuie directement sur le module Neurones artificiels, perceptron et fonctions d'activation. Vous devez être à l'aise avec les tableaux NumPy, le produit matriciel, les notions de perte, de gradient et de descente de gradient vues dans les modules précédents du parcours.
+
+## Architecture d'un perceptron multicouche
+
+Un perceptron multicouche (MLP) est un réseau feedforward : l'information circule de l'entrée vers la sortie. Il comporte une couche d'entrée, une ou plusieurs couches cachées, puis une couche de sortie adaptée à la tâche.
+
+Pour une couche qui transforme `n_in` valeurs en `n_out` neurones, on utilise une matrice de poids `W` de forme `(n_in, n_out)` et un biais `b` de forme `(n_out,)`. Le nombre de paramètres de cette couche est `n_in * n_out + n_out`.
+
+Calculons un exemple concret.
+
+```python
+import numpy as np
+
+architecture = [(20, 64), (64, 32), (32, 3)]
+total = 0
+for n_in, n_out in architecture:
+    params = n_in * n_out + n_out
+    total += params
+    print(f"Couche {n_in} vers {n_out} : {params} paramètres")
+print("Total :", total)
+print("Mémoire float32 (octets) :", total * 4)
+```
+
+Un MLP peut contenir des milliers de paramètres, mais cela reste très raisonnable comparé aux réseaux de vision sur images brutes. Chaque paramètre sera ajusté par descente de gradient.
+
+## Propagation vers l'avant vectorisée
+
+La propagation vers l'avant (forward pass) calcule les sorties du réseau pour un lot d'exemples. Pour un batch `X` de forme `(B, n_in)`, on calcule :
+
+`Z1 = X @ W1 + b1` puis `A1 = activation(Z1)`
+
+Le même schéma se répète jusqu'à la sortie. L'intérêt de la vectorisation est de traiter tout le batch en une seule opération matricielle.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+B = 32
+X = rng.normal(size=(B, 20))
+W1 = rng.normal(scale=0.2, size=(20, 64))
+b1 = np.zeros(64)
+W2 = rng.normal(scale=0.2, size=(64, 32))
+b2 = np.zeros(32)
+W3 = rng.normal(scale=0.2, size=(32, 3))
+b3 = np.zeros(3)
+
+Z1 = X @ W1 + b1
+A1 = np.maximum(0, Z1)
+Z2 = A1 @ W2 + b2
+A2 = np.maximum(0, Z2)
+Z3 = A2 @ W3 + b3
+
+print("X   :", X.shape)
+print("Z1  :", Z1.shape)
+print("A1  :", A1.shape)
+print("Z2  :", Z2.shape)
+print("A2  :", A2.shape)
+print("Z3  :", Z3.shape)
+```
+
+On observe comment les dimensions évoluent couche par couche. La convention `(n_in, n_out)` permet d'écrire `A @ W` naturellement avec des lignes représentant les exemples.
+
+### Softmax stable et entropie croisée
+
+Pour une classification multiclasse, la couche de sortie produit des scores logits. On les transforme en probabilités avec une softmax stable.
+
+```python
+import numpy as np
+from sklearn.metrics import log_loss
+
+def softmax(Z):
+    exp_Z = np.exp(Z - np.max(Z, axis=1, keepdims=True))
+    return exp_Z / np.sum(exp_Z, axis=1, keepdims=True)
+
+rng = np.random.default_rng(0)
+logits = rng.normal(size=(5, 3))
+probas = softmax(logits)
+y_vrai = np.array([0, 2, 1, 1, 0])
+perte = -np.mean(np.log(probas[np.arange(len(y_vrai)), y_vrai] + 1e-12))
+
+print("Probabilités ligne 1 :", np.round(probas[0], 4))
+print("Somme ligne 1 :", round(float(probas[0].sum()), 6))
+print("Toutes les lignes somment à 1 :", np.allclose(probas.sum(axis=1), 1.0))
+print("Perte entropie croisée :", round(float(perte), 4))
+print("log_loss sklearn :", round(log_loss(y_vrai, probas, labels=[0, 1, 2]), 4))
+```
+
+Minimiser l'entropie croisée pousse la probabilité de la bonne classe vers 1. La formule vectorielle avec indexation `probas[np.arange(B), y]` évite une boucle Python lente.
+
+## Règle de la chaîne, intuition
+
+La rétropropagation repose sur la règle de la chaîne. Imagine une cascade de tuyaux : une petite variation sur un poids modifie `Z`, qui modifie `A`, qui modifie la perte. La dérivée globale est le produit des dérivées locales le long du chemin.
+
+On peut vérifier cette idée par différences finies sur une fonction composée simple.
+
+```python
+import numpy as np
+
+def f(x):
+    # f(x) = (3x + 2)^2
+    z = 3 * x + 2
+    return z ** 2
+
+def grad_analytique(x):
+    # df/dx = 2 * (3x + 2) * 3
+    z = 3 * x + 2
+    return 2 * z * 3
+
+x = 1.7
+eps = 1e-5
+grad_num = (f(x + eps) - f(x - eps)) / (2 * eps)
+grad_ana = grad_analytique(x)
+print("Gradient analytique :", round(grad_ana, 8))
+print("Gradient numérique :", round(grad_num, 8))
+print("Écart absolu :", abs(grad_num - grad_ana))
+```
+
+Les deux valeurs coïncident presque parfaitement. C'est le principe que nous utiliserons pour vérifier un réseau complet.
+
+## Rétropropagation pas à pas
+
+Prenons un MLP avec une couche cachée ReLU et une sortie softmax. On note `A0 = X`.
+
+### Étape 1 : forward pass
+
+`Z1 = A0 @ W1 + b1`, `A1 = ReLU(Z1)`
+
+`Z2 = A1 @ W2 + b2`, `A2 = softmax(Z2)`
+
+### Étape 2 : gradient de sortie
+
+Pour softmax avec entropie croisée, le gradient sur les logits est remarquablement simple :
+
+`dZ2 = (A2 - Y_onehot) / B`
+
+où `B` est la taille du batch.
+
+```python
+import numpy as np
+
+y = np.array([0, 2, 1])
+Y_onehot = np.eye(3)[y]
+print(Y_onehot)
+```
+
+### Étape 3 : gradients de la couche de sortie
+
+`dW2 = A1.T @ dZ2` donne une matrice de forme `(n_hidden, n_classes)`.
+
+`db2 = np.sum(dZ2, axis=0)` donne un vecteur de forme `(n_classes,)`.
+
+On somme sur `axis=0` car le même biais est utilisé pour tous les exemples du batch.
+
+### Étape 4 : retour vers la couche cachée
+
+On propage l'erreur vers les activations cachées :
+
+`dA1 = dZ2 @ W2.T`
+
+Puis on traverse la dérivée de ReLU. ReLU laisse passer le gradient quand `Z1` est positif et bloque quand `Z1` est négatif :
+
+`dZ1 = dA1 * (Z1 > 0)`
+
+Ensuite :
+
+`dW1 = X.T @ dZ1` et `db1 = np.sum(dZ1, axis=0)`.
+
+### Étape 5 : mise à jour
+
+`W = W - lr * dW` et `b = b - lr * db`.
+
+Pour généraliser à plusieurs couches, on parcourt les couches en sens inverse en réutilisant le cache (`A`, `Z`) stocké pendant le forward. C'est ce qui rend la rétropropagation efficace : un coût proportionnel à environ deux fois le forward.
+
+## Vérification numérique des gradients
+
+Avant de faire confiance à un réseau codé à la main, on vérifie quelques gradients par différences finies centrées. L'erreur relative doit être très petite.
+
+```python
+import numpy as np
+
+def softmax(Z):
+    exp_Z = np.exp(Z - np.max(Z, axis=1, keepdims=True))
+    return exp_Z / np.sum(exp_Z, axis=1, keepdims=True)
+
+def loss_and_grads(X, y, W1, b1, W2, b2):
+    B = len(X)
+    Z1 = X @ W1 + b1
+    A1 = np.maximum(0, Z1)
+    Z2 = A1 @ W2 + b2
+    A2 = softmax(Z2)
+    perte = -np.mean(np.log(A2[np.arange(B), y] + 1e-12))
+    Y_oh = np.eye(W2.shape[1])[y]
+    dZ2 = (A2 - Y_oh) / B
+    dW2 = A1.T @ dZ2
+    db2 = np.sum(dZ2, axis=0)
+    dA1 = dZ2 @ W2.T
+    dZ1 = dA1 * (Z1 > 0)
+    dW1 = X.T @ dZ1
+    db1 = np.sum(dZ1, axis=0)
+    return perte, dW1, db1, dW2, db2
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(20, 4))
+y = rng.integers(0, 3, size=20)
+W1 = rng.normal(scale=0.2, size=(4, 6))
+b1 = np.zeros(6)
+W2 = rng.normal(scale=0.2, size=(6, 3))
+b2 = np.zeros(3)
+_, dW1, _, dW2, _ = loss_and_grads(X, y, W1, b1, W2, b2)
+
+def numeric_grad(param, idx, eps=1e-5):
+    old = param[idx]
+    param[idx] = old + eps
+    lp, *_ = loss_and_grads(X, y, W1, b1, W2, b2)
+    param[idx] = old - eps
+    lm, *_ = loss_and_grads(X, y, W1, b1, W2, b2)
+    param[idx] = old
+    return (lp - lm) / (2 * eps)
+
+print("Vérification W1")
+for (i, j) in [(0, 0), (1, 2), (2, 4), (3, 1), (0, 5)]:
+    num = numeric_grad(W1, (i, j))
+    ana = dW1[i, j]
+    rel = abs(num - ana) / max(1e-12, abs(num) + abs(ana))
+    print(f"W1[{i},{j}] rel={rel:.2e}")
+
+print("Vérification W2")
+for (i, j) in [(0, 0), (1, 1), (2, 2), (4, 0), (5, 1)]:
+    num = numeric_grad(W2, (i, j))
+    ana = dW2[i, j]
+    rel = abs(num - ana) / max(1e-12, abs(num) + abs(ana))
+    print(f"W2[{i},{j}] rel={rel:.2e}")
+```
+
+Des erreurs relatives de l'ordre de `1e-7` ou plus petites confirment que la rétropropagation est correcte.
+
+## Classe MLP en NumPy pur
+
+Nous allons maintenant construire une classe MLP réutilisable. Elle supporte plusieurs couches cachées, la ReLU, la softmax, la descente de gradient mini batch et un historique d'entraînement.
+
+```python
+import numpy as np
+from sklearn.datasets import make_moons
+from sklearn.model_selection import train_test_split
+
+class MLP:
+    def __init__(self, layer_sizes, lr=0.05, seed=42):
+        self.layer_sizes = layer_sizes
+        self.lr = lr
+        self.rng = np.random.default_rng(seed)
+        self.params = []
+        for n_in, n_out in zip(layer_sizes[:-1], layer_sizes[1:]):
+            # Initialisation He pour ReLU
+            W = self.rng.normal(0, np.sqrt(2 / n_in), size=(n_in, n_out))
+            b = np.zeros(n_out)
+            self.params.append({"W": W, "b": b})
+
+    def _softmax(self, Z):
+        exp_Z = np.exp(Z - np.max(Z, axis=1, keepdims=True))
+        return exp_Z / np.sum(exp_Z, axis=1, keepdims=True)
+
+    def forward(self, X):
+        self.a = [X]
+        self.z = []
+        A = X
+        for i, p in enumerate(self.params):
+            Z = A @ p["W"] + p["b"]
+            self.z.append(Z)
+            if i < len(self.params) - 1:
+                A = np.maximum(0, Z)
+            else:
+                A = self._softmax(Z)
+            self.a.append(A)
+        return A
+
+    def loss(self, y_proba, y):
+        return -np.mean(np.log(y_proba[np.arange(len(y)), y] + 1e-12))
+
+    def backward(self, y):
+        grads = [None] * len(self.params)
+        B = len(y)
+        Y_oh = np.eye(self.layer_sizes[-1])[y]
+        dZ = (self.a[-1] - Y_oh) / B
+        for i in reversed(range(len(self.params))):
+            A_prev = self.a[i]
+            grads[i] = {
+                "dW": A_prev.T @ dZ,
+                "db": np.sum(dZ, axis=0),
+            }
+            if i > 0:
+                dA_prev = dZ @ self.params[i]["W"].T
+                dZ = dA_prev * (self.z[i - 1] > 0)
+        return grads
+
+    def step(self, grads):
+        for p, g in zip(self.params, grads):
+            p["W"] -= self.lr * g["dW"]
+            p["b"] -= self.lr * g["db"]
+
+    def predict_proba(self, X):
+        return self.forward(X)
+
+    def predict(self, X):
+        return np.argmax(self.predict_proba(X), axis=1)
+
+    def fit(self, X, y, X_val=None, y_val=None, epochs=100, batch_size=32):
+        history = {"loss": [], "acc": [], "val_loss": [], "val_acc": []}
+        n = len(X)
+        for _ in range(epochs):
+            idx = self.rng.permutation(n)
+            for start in range(0, n, batch_size):
+                batch = idx[start:start + batch_size]
+                self.forward(X[batch])
+                grads = self.backward(y[batch])
+                self.step(grads)
+            proba = self.forward(X)
+            history["loss"].append(self.loss(proba, y))
+            history["acc"].append(float((np.argmax(proba, axis=1) == y).mean()))
+            if X_val is not None:
+                pv = self.forward(X_val)
+                history["val_loss"].append(self.loss(pv, y_val))
+                history["val_acc"].append(float((np.argmax(pv, axis=1) == y_val).mean()))
+        return history
+
+X, y = make_moons(n_samples=800, noise=0.15, random_state=42)
+X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.25, random_state=42)
+model = MLP([2, 16, 2], lr=0.08, seed=42)
+hist = model.fit(X_train, y_train, X_val, y_val, epochs=120, batch_size=32)
+print("Perte départ :", round(hist['loss'][0], 4))
+print("Perte fin    :", round(hist['loss'][-1], 4))
+print("Exactitude train :", round(hist['acc'][-1], 4))
+print("Exactitude val   :", round(hist['val_acc'][-1], 4))
+```
+
+Ce modèle apprend une frontière non linéaire sur les lunes. L'historique permet de tracer les courbes d'apprentissage.
+
+## Expérience 1 : frontière linéaire contre MLP
+
+Comparons un modèle linéaire et notre MLP sur le même jeu de données.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_moons
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+
+class MLP:
+    def __init__(self, layer_sizes, lr=0.08, seed=42):
+        self.layer_sizes = layer_sizes
+        self.lr = lr
+        self.rng = np.random.default_rng(seed)
+        self.params = []
+        for n_in, n_out in zip(layer_sizes[:-1], layer_sizes[1:]):
+            W = self.rng.normal(0, np.sqrt(2 / n_in), size=(n_in, n_out))
+            b = np.zeros(n_out)
+            self.params.append({"W": W, "b": b})
+
+    def _softmax(self, Z):
+        e = np.exp(Z - np.max(Z, axis=1, keepdims=True))
+        return e / np.sum(e, axis=1, keepdims=True)
+
+    def forward(self, X):
+        self.a = [X]
+        self.z = []
+        A = X
+        for i, p in enumerate(self.params):
+            Z = A @ p["W"] + p["b"]
+            self.z.append(Z)
+            A = np.maximum(0, Z) if i < len(self.params) - 1 else self._softmax(Z)
+            self.a.append(A)
+        return A
+
+    def fit(self, X, y, epochs=120, batch_size=32):
+        n = len(X)
+        for _ in range(epochs):
+            idx = self.rng.permutation(n)
+            for start in range(0, n, batch_size):
+                bidx = idx[start:start + batch_size]
+                proba = self.forward(X[bidx])
+                Y = np.eye(self.layer_sizes[-1])[y[bidx]]
+                dZ = (proba - Y) / len(bidx)
+                grads = [None] * len(self.params)
+                for i in reversed(range(len(self.params))):
+                    grads[i] = {"dW": self.a[i].T @ dZ, "db": np.sum(dZ, axis=0)}
+                    if i > 0:
+                        dA = dZ @ self.params[i]["W"].T
+                        dZ = dA * (self.z[i - 1] > 0)
+                for p, g in zip(self.params, grads):
+                    p["W"] -= self.lr * g["dW"]
+                    p["b"] -= self.lr * g["db"]
+        return self
+
+    def predict(self, X):
+        return np.argmax(self.forward(X), axis=1)
+
+X, y = make_moons(n_samples=800, noise=0.18, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42)
+lin = LogisticRegression().fit(X_train, y_train)
+mlp = MLP([2, 16, 2], lr=0.08, seed=42).fit(X_train, y_train, epochs=150)
+
+print("Exactitude logistique :", round(lin.score(X_test, y_test), 4))
+print("Exactitude MLP :", round(float((mlp.predict(X_test) == y_test).mean()), 4))
+
+xx, yy = np.meshgrid(np.linspace(X[:, 0].min()-0.5, X[:, 0].max()+0.5, 250),
+                     np.linspace(X[:, 1].min()-0.5, X[:, 1].max()+0.5, 250))
+grid = np.c_[xx.ravel(), yy.ravel()]
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+for ax, titre, pred in [
+    (axes[0], "Frontière linéaire (logistique)", lin.predict(grid)),
+    (axes[1], "Frontière non linéaire (MLP)", mlp.predict(grid)),
+]:
+    ax.contourf(xx, yy, pred.reshape(xx.shape), alpha=0.25, cmap="coolwarm")
+    ax.scatter(X_test[:, 0], X_test[:, 1], c=y_test, cmap="coolwarm", edgecolor="white", s=25)
+    ax.set_title(titre)
+    ax.set_xlabel("x1")
+    ax.set_ylabel("x2")
+plt.tight_layout()
+plt.show()
+```
+
+La régression logistique trace une frontière droite. Le MLP plie l'espace et suit la forme des deux lunes.
+
+## Expérience 2 : chiffres manuscrits
+
+On teste maintenant notre MLP sur `load_digits`, un jeu local de 1797 images 8 par 8.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_digits
+from sklearn.model_selection import train_test_split
+from sklearn.neural_network import MLPClassifier
+
+class MLP:
+    def __init__(self, layer_sizes, lr=0.1, seed=42):
+        self.layer_sizes = layer_sizes
+        self.lr = lr
+        self.rng = np.random.default_rng(seed)
+        self.params = []
+        for n_in, n_out in zip(layer_sizes[:-1], layer_sizes[1:]):
+            W = self.rng.normal(0, np.sqrt(2 / n_in), size=(n_in, n_out))
+            b = np.zeros(n_out)
+            self.params.append({"W": W, "b": b})
+
+    def _softmax(self, Z):
+        e = np.exp(Z - np.max(Z, axis=1, keepdims=True))
+        return e / np.sum(e, axis=1, keepdims=True)
+
+    def forward(self, X):
+        self.a = [X]
+        self.z = []
+        A = X
+        for i, p in enumerate(self.params):
+            Z = A @ p["W"] + p["b"]
+            self.z.append(Z)
+            A = np.maximum(0, Z) if i < len(self.params) - 1 else self._softmax(Z)
+            self.a.append(A)
+        return A
+
+    def fit(self, X, y, X_val, y_val, epochs=120, batch_size=64):
+        hist = {"loss": [], "acc": [], "val_loss": [], "val_acc": []}
+        n = len(X)
+        for epoch in range(epochs):
+            idx = self.rng.permutation(n)
+            for start in range(0, n, batch_size):
+                bidx = idx[start:start + batch_size]
+                proba = self.forward(X[bidx])
+                Y = np.eye(self.layer_sizes[-1])[y[bidx]]
+                dZ = (proba - Y) / len(bidx)
+                grads = [None] * len(self.params)
+                for i in reversed(range(len(self.params))):
+                    grads[i] = {"dW": self.a[i].T @ dZ, "db": np.sum(dZ, axis=0)}
+                    if i > 0:
+                        dA = dZ @ self.params[i]["W"].T
+                        dZ = dA * (self.z[i - 1] > 0)
+                for p, g in zip(self.params, grads):
+                    p["W"] -= self.lr * g["dW"]
+                    p["b"] -= self.lr * g["db"]
+            p = self.forward(X)
+            pv = self.forward(X_val)
+            hist["loss"].append(-np.mean(np.log(p[np.arange(len(y)), y] + 1e-12)))
+            hist["acc"].append(float((np.argmax(p, axis=1) == y).mean()))
+            hist["val_loss"].append(-np.mean(np.log(pv[np.arange(len(y_val)), y_val] + 1e-12)))
+            hist["val_acc"].append(float((np.argmax(pv, axis=1) == y_val).mean()))
+            if (epoch + 1) in [1, 10, 20, 50, 100, 120]:
+                print(f"époque {epoch+1:>3} | perte={hist['loss'][-1]:.4f} | acc_train={hist['acc'][-1]:.4f} | acc_val={hist['val_acc'][-1]:.4f}")
+        return hist
+
+    def predict(self, X):
+        return np.argmax(self.forward(X), axis=1)
+
+digits = load_digits()
+X = digits.data / 16.0
+y = digits.target
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+mlp = MLP([64, 64, 10], lr=0.1, seed=42)
+hist = mlp.fit(X_train, y_train, X_test, y_test, epochs=120, batch_size=64)
+
+pred = mlp.predict(X_test)
+acc = float((pred == y_test).mean())
+sk = MLPClassifier(hidden_layer_sizes=(64,), max_iter=300, random_state=42)
+sk.fit(X_train, y_train)
+print("Exactitude test MLP NumPy :", round(acc, 4))
+print("Exactitude test sklearn   :", round(sk.score(X_test, y_test), 4))
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+axes[0].plot(hist["loss"], label="train", color="#6439ff")
+axes[0].plot(hist["val_loss"], label="validation", color="#00ccdd")
+axes[0].set_title("Courbe de perte")
+axes[0].set_xlabel("Époque")
+axes[0].legend()
+axes[1].plot(hist["acc"], label="train", color="#6439ff")
+axes[1].plot(hist["val_acc"], label="validation", color="#00ccdd")
+axes[1].set_title("Courbe d'exactitude")
+axes[1].set_xlabel("Époque")
+axes[1].legend()
+plt.tight_layout()
+plt.show()
+
+# Aperçu de quelques prédictions
+fig, axes = plt.subplots(2, 4, figsize=(9, 4.8))
+for ax, idx in zip(axes.flat, range(8)):
+    img = (X_test[idx] * 16).reshape(8, 8)
+    ax.imshow(img, cmap="gray")
+    ax.set_title(f"vrai={y_test[idx]} pred={pred[idx]}")
+    ax.axis("off")
+plt.tight_layout()
+plt.show()
+```
+
+Notre implémentation maison atteint une performance proche de la version sklearn. Cela confirme que les briques fondamentales sont correctes.
+
+## Initialisation des poids
+
+Initialiser tous les poids à zéro semble innocent, mais c'est une erreur grave. Si tous les neurones d'une couche ont les mêmes poids, ils reçoivent les mêmes gradients et évoluent de façon identique.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(16, 4))
+y = np.array([0,1,2,1,0,2,1,0,2,1,0,2,1,0,2,1])
+W1 = np.zeros((4, 6))
+b1 = np.zeros(6)
+W2 = rng.normal(scale=0.1, size=(6, 3))
+b2 = np.zeros(3)
+
+Z1 = X @ W1 + b1
+A1 = np.maximum(0, Z1)
+Z2 = A1 @ W2 + b2
+exp_Z = np.exp(Z2 - np.max(Z2, axis=1, keepdims=True))
+A2 = exp_Z / np.sum(exp_Z, axis=1, keepdims=True)
+Y = np.eye(3)[y]
+dZ2 = (A2 - Y) / len(X)
+dA1 = dZ2 @ W2.T
+dZ1 = dA1 * (Z1 > 0)
+dW1 = X.T @ dZ1
+
+for i in range(1, dW1.shape[1]):
+    print(f"Colonne 0 et {i} identiques :", np.allclose(dW1[:, 0], dW1[:, i]))
+```
+
+Toutes les colonnes de gradient sont identiques : les neurones cachés apprennent la même chose. Il faut casser la symétrie avec une initialisation aléatoire adaptée.
+
+L'initialisation Xavier convient bien à tanh/sigmoïde, l'initialisation He convient à ReLU.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+n_in = 64
+
+def stats_activation(init_scale, couches=20):
+    x = rng.normal(size=(200, n_in))
+    scales = []
+    for _ in range(couches):
+        W = rng.normal(0, init_scale, size=(n_in, n_in))
+        x = np.maximum(0, x @ W)
+        scales.append(float(x.std()))
+    return scales
+
+bad = stats_activation(0.01)
+good = stats_activation(np.sqrt(2 / n_in))
+
+print("Mauvaise init, écarts types (couches 1,5,10,20) :", np.round([bad[0], bad[4], bad[9], bad[19]], 6))
+print("He init, écarts types (couches 1,5,10,20)      :", np.round([good[0], good[4], good[9], good[19]], 4))
+```
+
+Avec une mauvaise échelle, le signal s'effondre. Avec He, la variance reste stable.
+
+## Optimiseurs, régularisation et bonnes pratiques
+
+Le SGD mini batch est la base. Le mini batch (32 ou 64 exemples) offre un bon compromis entre bruit et stabilité. Le momentum accumule une vitesse pour lisser les oscillations. Adam adapte le pas pour chaque paramètre et est souvent un excellent choix par défaut.
+
+```python
+import numpy as np
+
+# Mini démonstration Adam sur une fonction quadratique f(w)=w^2
+w = 5.0
+m = 0.0
+v = 0.0
+lr = 0.1
+beta1 = 0.9
+beta2 = 0.999
+eps = 1e-8
+for t in range(1, 31):
+    grad = 2 * w
+    m = beta1 * m + (1 - beta1) * grad
+    v = beta2 * v + (1 - beta2) * (grad * grad)
+    m_hat = m / (1 - beta1 ** t)
+    v_hat = v / (1 - beta2 ** t)
+    w = w - lr * m_hat / (np.sqrt(v_hat) + eps)
+    if t in [1, 5, 10, 20, 30]:
+        print(f"étape {t:>2} | w={w: .5f} | grad={grad: .5f}")
+```
+
+Régularisation utile en Deep Learning :
+
+* **Dropout** : on masque aléatoirement une fraction des neurones à l'entraînement, puis on réactive tout en inférence.
+* **Weight decay** : on ajoute une pénalité `L2` qui pousse les poids vers des valeurs plus petites.
+* **Early stopping** : on arrête quand la perte de validation remonte.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+A = rng.normal(size=(2, 6))
+p = 0.5
+# Dropout inversé : mise à l'échelle pendant l'entraînement
+mask = (rng.random(A.shape) > p) / (1 - p)
+A_train = A * mask
+A_test = A  # pas de dropout en inférence
+print("Activation originale :", np.round(A[0], 3))
+print("Masque dropout       :", np.round(mask[0], 2))
+print("Sortie entraînement  :", np.round(A_train[0], 3))
+print("Sortie inférence     :", np.round(A_test[0], 3))
+```
+
+<Callout type="tip">
+
+Le gradient checking est coûteux, mais il sauve énormément de temps lors du débogage. Utilisez-le sur un petit réseau et quelques poids, puis désactivez-le pendant l'entraînement réel.
+
+</Callout>
+
+## Pièges classiques et bonnes pratiques
+
+* Oublier la moyenne sur le batch dans la perte ou les gradients fausse l'échelle du taux d'apprentissage.
+* Une initialisation à zéro casse la symétrie et empêche les neurones cachés d'apprendre des fonctions différentes.
+* Une learning rate trop grande fait diverger la perte ; trop petite rend l'apprentissage très lent.
+* Toujours mélanger les données à chaque époque en mini batch.
+* Surveiller les courbes train et validation permet de détecter le surapprentissage.
+
+<Callout type="warn">
+
+Ne concluez jamais qu'un réseau « ne marche pas » avant d'avoir vérifié les formes des tenseurs, l'échelle de la perte, la normalisation des entrées et quelques gradients numériques. La majorité des bugs de MLP sont des bugs de forme ou d'échelle.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Concept | Rôle | Exemple |
+| --- | --- | --- |
+| Forward pass | Calculer les prédictions | `Z = A @ W + b` |
+| Softmax | Transformer des logits en probabilités | `softmax(Z)` |
+| Backpropagation | Calculer les gradients | `dZ2 = (A2 - Y_oh) / B` |
+| Gradient checking | Vérifier une implémentation | différences finies centrées |
+| He init | Stabiliser ReLU | `sqrt(2 / n_in)` |
+| Adam | Optimiseur adaptatif | `m, v` corrigés |
+
+À retenir :
+
+* Un MLP enchaîne des transformations linéaires et des activations non linéaires.
+* Le forward stocke un cache, le backward réutilise ce cache pour calculer les gradients efficacement.
+* La vérification numérique des gradients est le test de confiance numéro un.
+* Une bonne initialisation et un bon optimiseur font souvent la différence entre un modèle qui apprend et un modèle qui stagne.
+* Même un MLP codé à la main peut rivaliser avec des bibliothèques sur un petit problème bien préparé.
+
+Vous êtes maintenant prêt à comprendre les architectures profondes modernes et la façon dont PyTorch ou TensorFlow industrialisent ces idées.
+
+## Exercices d'application
+
+<Exercise n="1" title="Compter des paramètres" level="Échauffement">
+
+Calculez le nombre de paramètres d'un MLP avec l'architecture 10 entrées, 32 neurones cachés, 16 neurones cachés, 4 sorties. Vérifiez avec Python.
+
+</Exercise>
+
+<Solution>
+
+On additionne poids et biais de chaque couche. Le calcul donne `10*32+32 + 32*16+16 + 16*4+4 = 352 + 528 + 68 = 948`.
+
+```python
+arch = [(10, 32), (32, 16), (16, 4)]
+total = 0
+for n_in, n_out in arch:
+    p = n_in * n_out + n_out
+    print(n_in, "vers", n_out, ":", p)
+    total += p
+print("Total :", total)
+```
+
+</Solution>
+
+<Exercise n="2" title="Stabiliser la softmax" level="Application">
+
+Implémentez une softmax stable et comparez la somme des probabilités pour des logits grands `[1000, 1001, 1002]`.
+
+</Exercise>
+
+<Solution>
+
+Sans soustraction du maximum, l'exponentielle peut déborder. Avec la version stable, le calcul reste correct car softmax est invariant par ajout d'une constante.
+
+```python
+import numpy as np
+
+z = np.array([1000.0, 1001.0, 1002.0])
+exp_z = np.exp(z - np.max(z))
+p = exp_z / np.sum(exp_z)
+print("Probabilités :", np.round(p, 6))
+print("Somme :", p.sum())
+```
+
+</Solution>
+
+<Exercise n="3" title="Observer l'effet de l'initialisation" level="Approfondissement">
+
+Créez une couche de 128 neurones ReLU et comparez la moyenne des activations avec une initialisation trop petite puis avec He.
+
+</Exercise>
+
+<Solution>
+
+L'initialisation trop petite produit des signaux presque nuls. He conserve une échelle plus saine, ce qui facilite la propagation du signal.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(256, 128))
+W_bad = rng.normal(0, 0.01, size=(128, 128))
+W_he = rng.normal(0, np.sqrt(2 / 128), size=(128, 128))
+act_bad = np.maximum(0, X @ W_bad)
+act_he = np.maximum(0, X @ W_he)
+print("Moyenne activation mauvaise init :", round(float(act_bad.mean()), 6))
+print("Moyenne activation He init      :", round(float(act_he.mean()), 6))
+print("Écart type mauvaise init :", round(float(act_bad.std()), 6))
+print("Écart type He init       :", round(float(act_he.std()), 6))
+```
+
+</Solution>

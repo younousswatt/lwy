@@ -103,6 +103,53 @@ Un format de fichier destiné à évoluer devrait porter une version et définir
 Les erreurs de format, les fichiers manquants et les pannes d'E/S représentent des situations différentes. Définissez lesquelles créent un catalogue vide, lesquelles interrompent le traitement et lesquelles peuvent être corrigées par l'utilisateur.
 </Callout>
 
+## Séparer les erreurs de programmation et les entrées invalides
+
+Un template décrit une famille de fonctions ou de classes paramétrées par des types. Le compilateur génère une version à partir des types réellement utilisés. Cette généralité a un coût : les opérations demandées au type doivent exister et être compatibles.
+
+```cpp
+template <typename T>
+T maximum(T a, T b)
+{
+    return (a < b) ? b : a;
+}
+```
+
+Cette fonction exige que `T` puisse être comparé avec `<` et copié ou déplacé. Pour des types qui ne respectent pas ces exigences, la compilation échoue dans les détails de l'instanciation. Le diagnostic peut paraître long; repérez le premier message qui désigne votre ligne et l'opération manquante.
+
+### Contrats de template
+
+La fonction ci-dessus ne traite pas de valeur invalide : elle calcule un maximum selon l'ordre défini par `<`. Si l'ordre n'est pas le bon pour le domaine, le résultat reste techniquement calculé mais métierment faux. Un template ne rend pas automatiquement l'algorithme pertinent.
+
+Depuis C++20, un concept peut rendre une contrainte plus lisible :
+
+```cpp
+#include <concepts>
+
+template <std::totally_ordered T>
+T maximum(T a, T b)
+{
+    return (a < b) ? b : a;
+}
+```
+
+La contrainte annonce le besoin avant le corps de la fonction et améliore certains diagnostics.
+
+### Exceptions : propagation et traitement
+
+Une exception signale qu'une opération ne peut pas remplir son contrat normal. Si elle est interceptée, le gestionnaire doit pouvoir réellement traiter le problème; afficher un message puis continuer avec un objet invalide est un contre-exemple.
+
+```cpp
+try {
+    charger_catalogue("catalogue.csv");
+} catch (const std::exception& erreur) {
+    std::cerr << "Chargement impossible : " << erreur.what() << '\n';
+    return 1;
+}
+```
+
+Le gestionnaire indique au niveau de l'application que l'initialisation a échoué et arrête proprement. Ne capturez pas toutes les exceptions sans les signaler, et ne remplacez pas une erreur de lecture par une collection vide si l'utilisateur doit savoir que ses données n'ont pas été chargées.
+
 ## Erreurs fréquentes
 
 **Retourner une référence vers une valeur temporaire**
@@ -143,9 +190,7 @@ Incrémentez un compteur de lignes, analysez chaque champ avec une stratégie v�
 Déterminez quelles erreurs du catalogue deviennent des exceptions, quelles erreurs ont une valeur de retour et où les erreurs inattendues sont signalées.
 </Exercise>
 
-<Solution>
-Documentez le contrat de chaque fonction. Une absence ordinaire peut être représentée par `std::optional`, une violation de précondition par une exception, et une panne de lecture par une erreur explicite. À la frontière CLI, affichez un message et retournez un statut non nul.
-</Solution>
+
 
 ## Livrable
 

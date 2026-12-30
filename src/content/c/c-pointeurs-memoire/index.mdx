@@ -97,6 +97,50 @@ Les options disponibles dépendent du compilateur et de la plateforme. Elles com
 Une fuite, un double `free`, un déréférencement de `NULL` ou un accès après libération peut corrompre le programme ou ses données. Le comportement indéfini ne se corrige pas en observant qu'un test « semble fonctionner ».
 </Callout>
 
+## Lire un pointeur comme une adresse
+
+Un pointeur est un objet qui contient l'adresse d'un autre objet, ou une valeur nulle qui indique l'absence d'objet. `&x` demande l'adresse de `x`; `*p` accède à l'objet pointé. Le type du pointeur dit comment interpréter la mémoire à cette adresse.
+
+```c
+int livres = 12;
+int *adresse = &livres;
+printf("%d\n", *adresse);
+*adresse = 13;
+printf("%d\n", livres);
+```
+
+```output
+12
+13
+```
+
+La première lecture passe par le pointeur; l'affectation modifie le même objet `livres`. En revanche, déclarer `int *adresse;` sans l'initialiser ne crée pas une cible valide. Déréférencer ce pointeur non initialisé est un contre-exemple dangereux : son contenu est indéterminé.
+
+### Propriété et durée de vie
+
+Toute allocation dynamique doit avoir une stratégie de libération. Après `free(p)`, la zone n'appartient plus au programme; lire `*p` ensuite est un accès après libération. Une variable locale, elle, est libérée automatiquement à la fin de son bloc : conserver son adresse après cette fin produit un pointeur pendant.
+
+Lors d'un redimensionnement avec `realloc`, gardez l'ancien pointeur tant que l'opération n'a pas réussi :
+
+```c
+#include <stdlib.h>
+
+int *nouveau = realloc(valeurs, nouvelle_capacite * sizeof *valeurs);
+if (nouveau == NULL) {
+    /* valeurs est encore valide; traiter l'échec */
+} else {
+    valeurs = nouveau;
+}
+```
+
+Écrire directement `valeurs = realloc(valeurs, ...)` est un contre-exemple : si `realloc` échoue, l'affectation perd l'unique adresse permettant de libérer l'ancien bloc.
+
+### Contrôler chaque accès
+
+Avant d'utiliser `*p`, vérifiez que le pointeur n'est pas nul et qu'il désigne encore un objet vivant. Avant `tableau[i]`, vérifiez `i < longueur`. Ces contrôles répondent à deux questions distinctes : l'adresse existe-t-elle, et l'objet contient-il encore un élément valide ?
+
+Une convention utile est de rendre la propriété explicite dans les fonctions : « emprunté, ne pas libérer », ou « propriété transférée, la fonction libère ». Sans cette règle, les doubles libérations et les fuites deviennent difficiles à diagnostiquer.
+
 ## Erreurs fréquentes
 
 **Déréférencer un pointeur indéterminé**

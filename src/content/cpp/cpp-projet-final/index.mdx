@@ -83,6 +83,34 @@ Le README décrit un compilateur compatible, les étapes de configuration, les c
 La qualité du projet se mesure à la cohérence des règles et à la capacité de diagnostiquer les échecs autant qu'au nombre de fonctionnalités.
 </Callout>
 
+## Définir les règles de cohérence du catalogue
+
+Le catalogue devient fiable lorsque les invariants sont définis avant l'interface : un identifiant n'est jamais réutilisé par accident, le titre est non vide, chaque opération modifie le nombre d'éléments correctement et l'échec de sauvegarde est visible.
+
+### Du besoin au modèle
+
+Écrivez d'abord les cas d'usage en langage simple : ajouter un livre, chercher par identifiant, lister les livres, marquer un emprunt, rendre le livre, sauvegarder et recharger. Pour chaque cas, indiquez les données nécessaires et le résultat en cas d'échec.
+
+| Action | Précondition | Effet attendu |
+| --- | --- | --- |
+| Ajouter | Titre non vide et identifiant disponible | Un livre apparaît une seule fois |
+| Emprunter | Livre connu et disponible | Son état devient emprunté |
+| Rendre | Livre connu et emprunté | Son état redevient disponible |
+| Supprimer | Identifiant présent | L'élément est retiré |
+| Charger | Format valide | Les données deviennent utilisables |
+
+Un bouton de menu qui affiche « opération réussie » avant de vérifier le résultat est un contre-exemple : l'interface annonce une promesse que le modèle n'a pas tenue.
+
+### Séparer modèle, stockage et interface
+
+Le modèle décide si un emprunt est permis; le stockage traduit les objets vers un fichier; l'interface lit la commande et explique le résultat. Cette séparation rend possible un test métier sans démarrer le menu, et un test de fichier sans simuler les frappes clavier.
+
+Pour chaque fonction, évitez les doubles effets. Une fonction `emprunter(id)` ne devrait pas aussi sauvegarder, afficher une phrase et demander le prochain choix. Composez plutôt des fonctions petites dont les contrats sont visibles.
+
+### Tester la reprise après erreur
+
+Avant de considérer le projet terminé, essayez un catalogue vide, un identifiant absent, une commande inconnue, un chemin de fichier invalide et un fichier tronqué. Après chaque erreur, l'application doit rester dans un état connu ou s'arrêter proprement. Elle ne doit pas remplacer silencieusement des données valides par une liste vide.
+
 ## Erreurs fréquentes
 
 **Exposer le conteneur interne**
@@ -107,9 +135,7 @@ Choisissez des types et services selon les fonctionnalités réelles plutôt que
 Écrivez les invariants de `Livre`, définissez son constructeur et spécifiez les opérations que le catalogue expose sans publier directement son conteneur interne.
 </Exercise>
 
-<Solution>
-Interdisez au minimum les titres vides et définissez la plage d'années acceptée. Le catalogue expose des opérations de création, recherche, suppression et consultation en lecture seule. Son vecteur reste privé afin que chaque mutation préserve les invariants.
-</Solution>
+
 
 <Exercise n="8.2" title="Ajouter recherche, tri et persistance">
 Ajoutez une recherche insensible à la casse ou documentez une recherche sensible à la casse, un tri déterministe et la lecture/écriture du format choisi.

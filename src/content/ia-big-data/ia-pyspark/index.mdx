@@ -1,0 +1,64 @@
+# Apache Spark et PySpark : calcul distribué
+
+## Objectifs
+
+Vous allez comprendre le modèle de calcul Spark, construire un DataFrame PySpark, distinguer transformations et actions et écrire une agrégation Spark SQL.
+
+## Du code au plan d'exécution
+
+Une transformation (`select`, `filter`, `groupBy`) décrit un calcul sans l'exécuter immédiatement. Une action (`count`, `show`, `write`) déclenche l'exécution du graphe. Spark peut alors optimiser les opérations et répartir les partitions entre les travailleurs.
+
+```python title="premier_dataframe_spark.py"
+from pyspark.sql import SparkSession, functions as F
+
+spark = SparkSession.builder.appName("analyse-ventes").getOrCreate()
+ventes = spark.createDataFrame(
+    [("Dakar", 120.0), ("Dakar", 80.0), ("Thiès", 50.0)],
+    ["region", "montant"],
+)
+resume = ventes.groupBy("region").agg(
+    F.count("*").alias("commandes"),
+    F.sum("montant").alias("total"),
+)
+resume.orderBy("region").show()
+```
+
+```output
++------+---------+-----+
+|region|commandes|total|
++------+---------+-----+
+| Dakar|        2|200.0|
+| Thiès|        1| 50.0|
++------+---------+-----+
+```
+
+## DataFrame et SQL
+
+Les DataFrames distribués utilisent un schéma et le moteur Catalyst. `collect()` ramène toutes les lignes au processus conducteur : évitez-le sur de grands volumes. Préférez `show`, des agrégations distribuées ou une écriture partitionnée.
+
+```python title="requete_spark_sql.py"
+ventes.createOrReplaceTempView("ventes")
+spark.sql("""
+    SELECT region, AVG(montant) AS moyenne
+    FROM ventes
+    GROUP BY region
+    ORDER BY region
+""").show()
+```
+
+```output
++------+-------+
+|region|moyenne|
++------+-------+
+| Dakar|  100.0|
+| Thiès|   50.0|
++------+-------+
+```
+
+## Performance et exploitation
+
+Inspectez `explain()` pour repérer les échanges réseau. Filtrez tôt, sélectionnez les seules colonnes utiles et évitez les UDF Python si une fonction native Spark existe. Le nombre de partitions, la taille des fichiers et la distribution des clés affectent le temps de calcul. Une clé très fréquente peut créer une partition dominante, appelée skew.
+
+## Exercice
+
+Lisez des fichiers Parquet, calculez les ventes mensuelles par région, inspectez le plan et écrivez les résultats partitionnés par année. Comparez au résultat d'une requête Pandas sur un échantillon.

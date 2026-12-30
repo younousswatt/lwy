@@ -1,0 +1,439 @@
+# Pandas : agrégations, tableaux croisés et jointures
+
+## Objectifs pédagogiques
+
+- Expliquer le paradigme scinder, appliquer, combiner et décrire le comportement paresseux d'un objet `GroupBy`.
+- Calculer des agrégations simples, multiples et nommées en distinguant `count()` de `size()` face aux valeurs manquantes.
+- Filtrer des groupes entiers avec `filter` et rapporter une statistique de groupe à chaque ligne avec `transform`.
+- Construire des tables de contingence avec `value_counts` et `crosstab`, ainsi que des tableaux croisés avec `pivot_table` et `pivot`.
+- Combiner plusieurs sources avec `merge`, `join` et `concat` en contrôlant les types de jointure, les suffixes et la validation des clés.
+- Analyser des séries temporelles avec `to_datetime`, les accesseurs `dt`, le rééchantillonnage mensuel et les moyennes glissantes.
+
+## Prérequis
+
+Vous savez sélectionner, filtrer et transformer des colonnes grâce au module « Pandas : sélection, filtrage et transformation de colonnes », après avoir maîtrisé la construction et l'importation dans « Pandas : Series, DataFrame et importation de fichiers ». Les notions de masques booléens et de calcul vectorisé issues des modules NumPy constituent le socle nécessaire pour comprendre les agrégations et les opérations par groupe.
+
+## Le paradigme scinder, appliquer, combiner
+
+Une question analytique porte rarement sur des lignes isolées : on cherche le chiffre d'affaires par région, le panier moyen par catégorie de client ou le nombre de commandes par mois. Le paradigme « scinder, appliquer, combiner », issu du langage R et adopté par Pandas, décompose ce travail en trois temps.
+
+- **Scinder** : le `DataFrame` est partitionné en groupes selon une ou plusieurs clés, par exemple une colonne `region`. Chaque groupe conserve les lignes partageant la même valeur de clé.
+- **Appliquer** : une fonction est calculée indépendamment sur chaque groupe, comme la somme du chiffre d'affaires ou la médiane de l'âge.
+- **Combiner** : les résultats sont assemblés en un nouveau `DataFrame` indexé par les valeurs de clé.
+
+Textuellement, une table de douze lignes contenant trois régions produit trois groupes, puis trois résultats agrégés, un par région. Le schéma mental est donc : table détaillée, regroupement par clé, calcul par groupe, table synthétique.
+
+L'appel `groupe = df.groupby('region')` ne calcule encore rien : il renvoie un objet `GroupBy` paresseux qui mémorise seulement la clé de partition. `len(groupe)` donne le nombre de groupes, `groupe.groups` expose un dictionnaire associant chaque clé à la liste des étiquettes de lignes correspondantes, et `groupe.get_group('Ouest')` matérialise un sous `DataFrame`.
+
+```python title="groupby_paresseux.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Kaolack", "Saint Louis", "Paris", "Abidjan"],
+    "region": ["Ouest", "Ouest", "Ouest", "Nord", "Europe", "Ouest"],
+    "ca": [4200, 2750, 1300, 1800, 5100, 1950],
+})
+groupes = ventes.groupby("region")
+print("Nombre de groupes :", len(groupes))
+print("Clés et étiquettes :", {k: list(v) for k, v in groupes.groups.items()})
+print(groupes.get_group("Ouest").to_string(index=False))
+```
+
+La clé de regroupement peut être une colonne, une `Series` externe de même longueur, une fonction ou une combinaison de colonnes. Par défaut, `dropna=True` exclut les lignes dont la clé est manquante ; `dropna=False` conserve un groupe dédié aux clés inconnues, ce qui est souvent préférable dans un rapport de contrôle qualité.
+
+## Agrégations simples, nommées et personnalisées
+
+Les méthodes d'agrégation usuelles incluent `.sum()`, `.mean()`, `.median()`, `.min()`, `.max()`, `.std()`, `.count()` et `.nunique()`. La différence entre `count()` et `size()` est fondamentale : `size()` compte toutes les lignes du groupe, y compris celles contenant des `NaN`, tandis que `count()` compte uniquement les valeurs non nulles **par colonne**. Sur une colonne de montants avec des absences, `count()` mesure le nombre de ventes renseignées et `size()` le nombre de lignes présentes.
+
+| Méthode | Ce qui est compté ou calculé | Effet des `NaN` |
+| --- | --- | --- |
+| `size()` | Nombre total de lignes du groupe | Comptés comme lignes |
+| `count()` | Nombre de valeurs non nulles par colonne | Ignorés |
+| `nunique()` | Nombre de valeurs distinctes | Ignorés par défaut |
+| `mean()`, `median()` | Moyenne, médiane | Ignorés |
+| `sum()` | Somme | Traités comme zéro |
+| `agg(['mean', 'std'])` | Plusieurs agrégations par colonne | Selon la fonction |
+
+```python title="aggregations_simples.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "region": ["Ouest", "Ouest", "Ouest", "Nord", "Nord"],
+    "ca": [4200, 2750, None, 1800, 1600],
+    "commande": ["C1", "C2", "C3", "C4", "C5"],
+})
+g = ventes.groupby("region")
+rapport = g.agg(
+    lignes=("ca", "size"),
+    ca_renseigne=("ca", "count"),
+    commandes_uniques=("commande", "nunique"),
+    ca_total=("ca", "sum"),
+    ca_moyen=("ca", "mean"),
+)
+print(rapport.round(1).to_string())
+```
+
+La syntaxe d'agrégation nommée `agg(nom_sortie=('colonne_entree', 'fonction'))`, introduite pour remplacer les dictionnaires imbriqués, produit directement des noms de colonnes lisibles en français métier. Elle évite l'index MultiIndex généré par `agg(['mean', 'std'])` et rend le rapport immédiatement consommable par un tableau de bord.
+
+Une agrégation sur plusieurs colonnes de clé produit un index hiérarchique. L'appel `.reset_index()` aplatit ce `MultiIndex` en colonnes ordinaires, forme habituellement attendue pour un export CSV ou une jointure ultérieure.
+
+```python title="groupby_multiple.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "region": ["Ouest", "Ouest", "Nord", "Nord", "Ouest"],
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Saint Louis", "Dakar"],
+    "ca": [4200, 2750, 1800, 1400, 4600],
+})
+multi = ventes.groupby(["region", "ville"], as_index=False).agg(
+    ca_total=("ca", "sum"),
+    nb_lignes=("ca", "size"),
+)
+print(multi.to_string(index=False))
+print("Avec index hiérarchique :", ventes.groupby(["region", "ville"])["ca"].sum().index.nlevels)
+```
+
+L'argument `as_index=False` est une alternative commode à `reset_index()` lorsque l'on agrège par colonnes : les clés restent des colonnes dans le résultat. Il ne s'applique pas de la même manière à toutes les opérations de groupe, aussi `reset_index()` reste la méthode la plus explicite.
+
+Pandas accepte aussi des fonctions Python personnalisées, des `lambda` et même des fonctions nommées passées à `agg`. Le paramètre `*args` ou les arguments nommés de `agg` peuvent être transmis à ces fonctions. Pour un calcul d'amplitude, une fonction nommée est préférable à une `lambda` afin que la colonne de résultat porte un nom explicite.
+
+```python title="agg_personnalisee.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "region": ["Ouest", "Ouest", "Nord", "Nord"],
+    "ca": [4200, 2750, 1800, 1400],
+})
+
+def amplitude(s):
+    return s.max() - s.min()
+
+resultat = ventes.groupby("region").agg(
+    ca_total=("ca", "sum"),
+    ecart_max=("ca", amplitude),
+    ecart_relatif=("ca", lambda s: (s.max() - s.min()) / s.mean()),
+)
+print(resultat.round(3).to_string())
+```
+
+## Filtrer et transformer par groupe
+
+Deux besoins sont souvent confondus : éliminer des **lignes** avant l'agrégation, et éliminer des **groupes entiers** après agrégation. Le premier s'écrit avec un masque classique, par exemple `df[df['ca'] > 0].groupby('region').sum()`. Le second utilise `GroupBy.filter`, qui reçoit chaque sous `DataFrame` et conserve uniquement les groupes pour lesquels la fonction renvoie `True`.
+
+```python title="filtrer_groupes.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Kaolack", "Saint Louis", "Paris"],
+    "region": ["Ouest", "Ouest", "Ouest", "Nord", "Europe"],
+    "ca": [4200, 2750, 1300, 1800, 5100],
+})
+gros_groupes = ventes.groupby("region").filter(lambda grp: grp["ca"].sum() >= 5000)
+print("Lignes des régions au total supérieur à 5000 :")
+print(gros_groupes.to_string(index=False))
+print("Régions conservées :", gros_groupes["region"].unique().tolist())
+```
+
+À l'inverse, `.transform` renvoie un objet de **même taille que l'entrée**, avec la statistique de groupe diffusée sur chaque ligne. C'est le motif central du feature engineering : calculer l'écart d'une vente à la moyenne de sa région, la part de chaque ligne dans le total régional ou une normalisation intra groupe. `transform('mean')` est vectorisé et beaucoup plus rapide qu'une boucle sur les groupes.
+
+```python title="transform_ecart.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Thiès", "Kaolack", "Saint Louis", "Paris"],
+    "region": ["Ouest", "Ouest", "Ouest", "Nord", "Europe"],
+    "ca": [4200, 2750, 1300, 1800, 5100],
+})
+ventes["moyenne_region"] = ventes.groupby("region")["ca"].transform("mean")
+ventes["ecart_region"] = ventes["ca"] - ventes["moyenne_region"]
+ventes["part_region"] = ventes["ca"] / ventes.groupby("region")["ca"].transform("sum")
+print(ventes.round(3).to_string(index=False))
+```
+
+Enfin, `GroupBy.apply` offre la plus grande souplesse : la fonction reçoit un `DataFrame` complet de groupe et peut renvoyer une `Series`, un `DataFrame` ou une valeur scalaire. Cette liberté a un coût en performance et parfois en ambiguïté de forme du résultat. On y recourt seulement lorsque ni `agg` ni `transform` ne suffisent, par exemple pour trier les trois premières lignes de chaque région.
+
+```python title="apply_groupes.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "region": ["Ouest", "Ouest", "Ouest", "Nord", "Nord"],
+    "ville": ["Dakar", "Thiès", "Kaolack", "Saint Louis", "Mbour"],
+    "ca": [4200, 2750, 1300, 1800, 900],
+})
+top_par_region = (
+    ventes.groupby("region", group_keys=False)
+    .apply(lambda grp: grp.nlargest(1, "ca"), include_groups=True)
+)
+print(top_par_region.to_string(index=False))
+```
+
+## Tableaux de contingence et tables croisées
+
+`value_counts` compte la fréquence de chaque valeur d'une `Series`, avec `normalize=True` pour obtenir des proportions. Lorsque l'on croise deux variables catégorielles, `pd.crosstab(index, columns)` construit un tableau de contingence dont chaque cellule contient le nombre d'observations partageant les deux modalités. Les arguments `margins=True` ajoutent les totaux par ligne et par colonne, et `normalize='index'` exprime chaque cellule en proportion de sa ligne.
+
+```python title="crosstab.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "region": ["Ouest", "Ouest", "Nord", "Nord", "Europe", "Ouest"],
+    "canal": ["Boutique", "Web", "Boutique", "Web", "Web", "Web"],
+    "ca": [4200, 2750, 1800, 1400, 5100, 1950],
+})
+print("Effectifs :")
+print(pd.crosstab(ventes["region"], ventes["canal"], margins=True).to_string())
+print("Parts par région :")
+print(pd.crosstab(ventes["region"], ventes["canal"], normalize="index").round(2).to_string())
+```
+
+`pivot_table` généralise cette logique à des valeurs numériques et à une fonction d'agrégation : `index` désigne les lignes du résultat, `columns` les nouvelles colonnes, `values` la mesure à agréger et `aggfunc` la fonction, par défaut `'mean'`. Le paramètre `fill_value` remplace les combinaisons absentes, et `margins=True` ajoute les totaux. `pivot` est une forme simplifiée sans agrégation : elle échoue s'il existe plusieurs observations pour une même paire de clés, alors que `pivot_table` les agrège proprement.
+
+```python title="pivot_table.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "ville": ["Dakar", "Dakar", "Thiès", "Thiès", "Paris"],
+    "canal": ["Boutique", "Web", "Boutique", "Web", "Web"],
+    "ca": [4200, 4600, 2750, 2600, 5100],
+})
+croise = ventes.pivot_table(
+    index="ville", columns="canal", values="ca",
+    aggfunc="sum", fill_value=0, margins=True,
+)
+print(croise.to_string())
+```
+
+## Jointures et concaténations
+
+Un projet data combine rarement une seule table. Une table de commandes référence des clients, une table de produits fournit des catégories, et un référentiel géographique associe chaque ville à sa région. `pd.merge` réalise ces jointures en s'appuyant sur une ou plusieurs colonnes clés.
+
+| Type de jointure | Lignes conservées | Analogie ensembliste | Usage typique |
+| --- | --- | --- | --- |
+| `inner` | Clés présentes dans les deux tables | Intersection | Concilier deux sources complètes |
+| `left` | Toutes les lignes de gauche, valeurs droites complétées si absentes | Ensemble gauche | Enrichir des faits avec un référentiel |
+| `right` | Toutes les lignes de droite, valeurs gauches complétées si absentes | Ensemble droit | Contrôler l'absence de faits pour une dimension |
+| `outer` | Toutes les clés des deux tables | Union | Audit de concordance entre deux systèmes |
+
+On peut se représenter deux cercles qui se recouvrent partiellement : l'intersection correspond à `inner`, le cercle gauche complet à `left`, le cercle droit complet à `right`, et la réunion des deux cercles à `outer`. Le paramètre `on='id'` s'utilise quand la clé porte le même nom dans les deux tables ; sinon `left_on` et `right_on` désignent les deux colonnes à mettre en correspondance. `suffixes=('_cmd', '_cli')` distingue les colonnes homonymes non clés, et `indicator=True` ajoute une colonne `_merge` valant `both`, `left_only` ou `right_only`, indispensable pour auditer une jointure.
+
+```python title="merge_audit.py"
+import pandas as pd
+
+commandes = pd.DataFrame({
+    "id_client": [1, 2, 3, 4],
+    "montant": [4200, 2750, 1800, 5100],
+})
+clients = pd.DataFrame({
+    "id": [1, 2, 3, 5],
+    "ville": ["Dakar", "Thiès", "Saint Louis", "Abidjan"],
+})
+fusion = pd.merge(
+    commandes, clients,
+    left_on="id_client", right_on="id",
+    how="left", suffixes=("_cmd", "_cli"), indicator=True,
+)
+print(fusion.to_string(index=False))
+print("Répartition d'origine :", fusion["_merge"].value_counts().to_dict())
+```
+
+Le paramètre `validate='many_to_one'` ou `validate='one_to_many'` impose une contrainte sur la clé et lève une `MergeError` si les données la violent. Par exemple, un référentiel client doit contenir au plus une ligne par identifiant : déclarer `validate='many_to_one'` sur une jointure de commandes vers clients détecte immédiatement un doublon dans le référentiel, avant qu'il ne multiplie les montants par erreur.
+
+`DataFrame.join` est un raccourci pour joindre sur l'index, ou sur une colonne de l'autre table avec `on`. Il est pratique lorsque les deux tables partagent déjà le même index temporel ou le même identifiant promu avec `set_index`. `pd.concat` ne joint pas sur une clé : il **empile** des tables. Avec `axis=0`, les lignes s'ajoutent verticalement et `ignore_index=True` reconstruit un index continu ; avec `axis=1`, les colonnes se juxtaposent horizontalement en s'alignant sur l'index. Le paramètre `keys=['2025', '2026']` crée un index hiérarchique qui conserve la provenance de chaque bloc.
+
+```python title="concat.py"
+import pandas as pd
+
+janvier = pd.DataFrame({"ville": ["Dakar", "Thiès"], "ca": [4200, 2750]})
+fevrier = pd.DataFrame({"ville": ["Dakar", "Abidjan"], "ca": [4600, 1950]})
+vertical = pd.concat([janvier, fevrier], ignore_index=True, keys=["janvier", "fevrier"])
+horizontal = pd.concat(
+    [janvier.set_index("ville")["ca"].rename("janvier"),
+     fevrier.set_index("ville")["ca"].rename("fevrier")],
+    axis=1,
+)
+print("Empilement vertical :", vertical.shape)
+print(vertical.to_string(index=False))
+print("Juxtaposition horizontale :")
+print(horizontal.to_string())
+```
+
+## Séries temporelles et fenêtres glissantes
+
+Les séries temporelles exigent des colonnes de type `datetime64`, obtenues avec `pd.to_datetime`. Trois paramètres préviennent la plupart des erreurs : `format` impose un format connu pour accélérer et fiabiliser le parsing, `dayfirst=True` interprète les dates européennes `05/01/2026` comme le 5 janvier, et `errors='coerce'` transforme les dates invalides en `NaT` plutôt que d'interrompre l'exécution. L'accesseur `.dt` expose ensuite `.dt.year`, `.dt.month`, `.dt.day_name()` ou `.dt.to_period('M')`.
+
+```python title="dates.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "date": ["05/01/2026", "11/02/2026", "19/01/2026", "date inconnue"],
+    "ca": [4200, 2750, 1800, 900],
+})
+ventes["date"] = pd.to_datetime(ventes["date"], format="%d/%m/%Y", dayfirst=True, errors="coerce")
+ventes["mois"] = ventes["date"].dt.month
+ventes["jour"] = ventes["date"].dt.day_name()
+print(ventes.to_string(index=False))
+print("Dates valides :", ventes["date"].notna().sum())
+```
+
+Avec un index de type `DatetimeIndex`, `.resample('MS')` regroupe les observations par début de mois et `.resample('ME')` par fin de mois. En Pandas 3.0, le code `'M'` est déprécié au profit de `'ME'` ; utiliser `'MS'` ou `'QE'` évite tout avertissement. La méthode `.rolling(window=3).mean()` calcule une moyenne mobile sur les trois dernières périodes, outil classique pour lisser un signal brut avant de détecter une tendance.
+
+```python title="resample_rolling.py"
+import pandas as pd
+
+dates = pd.to_datetime(["2026-01-05", "2026-01-19", "2026-02-03",
+                        "2026-02-17", "2026-03-04", "2026-03-18"])
+ventes = pd.DataFrame({"ca": [4200, 2750, 3100, 2600, 5100, 4800]}, index=dates)
+mensuel = ventes.resample("MS")["ca"].sum()
+ventes["moyenne_glissante"] = ventes["ca"].rolling(window=3).mean()
+print("Somme par début de mois :")
+print(mensuel.to_string())
+print("Moyenne glissante sur 3 points :")
+print(ventes["moyenne_glissante"].round(1).to_string())
+```
+
+## Pièges classiques et bonnes pratiques
+
+- **Confondre `count()` et `size()`** : `count()` ignore les `NaN` par colonne, `size()` compte toutes les lignes du groupe. Choisir la mauvaise méthode fausse silencieusement les taux de complétude.
+- **Jointure qui duplique les montants** : si la table de droite contient plusieurs lignes par clé, une jointure `many_to_many` multiplie les lignes de gauche. Contrôlez l'unicité des clés et ajoutez `validate=`.
+- **Oublier `indicator=True` lors d'un audit** : une jointure `left` réussit même si aucune clé ne correspond, en remplissant toutes les colonnes droites de `NaN`. La colonne `_merge` rend ce défaut visible immédiatement.
+- **Utiliser `'M'` pour un rééchantillonnage fin de mois** : en Pandas 3.0, préférez `'ME'` ou `'MS'` pour éviter les messages de dépréciation.
+- **Passer par `apply` pour une statistique simple** : `transform('mean')` et `agg('sum')` sont vectorisés et nettement plus rapides qu'une fonction Python par groupe.
+
+<Callout type="warn">
+
+Avant toute jointure, vérifiez l'unicité de la clé dans la table de référence avec `df['id'].duplicated().sum()` et contrôlez le type des deux colonnes clés. Une clé entière d'un côté et textuelle de l'autre produit une jointure vide sans lever la moindre erreur.
+
+</Callout>
+
+<Callout type="tip">
+
+Nommez systématiquement les colonnes issues d'une agrégation avec la syntaxe `agg(ca_total=('ca', 'sum'), nb_commandes=('id', 'count'))`. Le rapport reste lisible sans consultation du code, et les colonnes sont directement exploitables par `pivot_table`, un graphique ou un export Excel.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Méthode ou paramètre | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `groupby` | Partitionner paresseusement en groupes | `ventes.groupby('region')` |
+| `size()`, `count()`, `nunique()` | Compter lignes, valeurs non nulles, valeurs distinctes | `g.agg(n=('ca', 'size'))` |
+| `agg(nom=(col, fonc))` | Agréger avec des noms de colonnes explicites | `g.agg(ca_total=('ca', 'sum'))` |
+| `filter`, `transform` | Filtrer des groupes ou diffuser une statistique | `g['ca'].transform('mean')` |
+| `crosstab`, `pivot_table` | Construire tableaux de contingence et croisés | `pd.crosstab(a, b, margins=True)` |
+| `merge(how=, indicator=, validate=)` | Joindre deux tables avec contrôle | `pd.merge(f, d, on='id', how='left')` |
+| `concat(axis=, keys=)` | Empiler ou juxtaposer des tables | `pd.concat([t1, t2], ignore_index=True)` |
+| `to_datetime`, `resample`, `rolling` | Analyser des séries temporelles | `s.resample('MS').sum()` |
+
+Points essentiels à retenir :
+
+- Le paradigme scinder, appliquer, combiner structure toutes les opérations `groupby`, qui reste paresseux jusqu'à l'appel d'une méthode d'agrégation ou de transformation.
+- `size()` compte les lignes du groupe, `count()` les valeurs non nulles d'une colonne ; l'agrégation nommée rend les rapports auto documentés.
+- `transform` conserve la taille d'origine et diffuse la statistique de groupe sur chaque ligne, tandis que `filter` conserve ou supprime des groupes entiers.
+- Une jointure fiable déclare `how`, `indicator=True` pour l'audit et `validate=` pour détecter les clés dupliquées ; `'MS'` et `'ME'` remplacent `'M'` dans Pandas 3.0.
+
+Le livrable de ce chapitre est un **tableau de bord agrégé par région** combinant ventes, clients et référentiel géographique, enrichi d'indicateurs de part régionale et d'une série mensuelle lissée. À la fin de ce module, vous savez synthétiser un jeu de données, croiser plusieurs dimensions et contrôler l'intégrité de vos jointures.
+
+## Exercices d'application
+
+<Exercise n="1" title="Rapport régional avec agrégation nommée" level="Échauffement">
+
+À partir d'un `DataFrame` de sept ventes comportant `region`, `ville`, `ca` (avec une valeur manquante) et `id_commande`, calculez par région le nombre de lignes, le nombre de montants renseignés, le total, la moyenne et le nombre de villes distinctes. Utilisez une agrégation nommée, puis ajoutez une colonne `part_du_total` égale au total régional divisé par le total général.
+
+</Exercise>
+
+<Solution>
+
+L'agrégation nommée distingue `size` et `count` sur `ca`, puis la diffusion du total général se fait par division vectorisée sur le rapport agrégé.
+
+```python title="exercice_1.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "region": ["Ouest", "Ouest", "Ouest", "Nord", "Nord", "Europe", "Europe"],
+    "ville": ["Dakar", "Thiès", "Dakar", "Saint Louis", "Mbour", "Paris", "Lyon"],
+    "ca": [4200, 2750, None, 1800, 1400, 5100, 3200],
+    "id_commande": ["C1", "C2", "C3", "C4", "C5", "C6", "C7"],
+})
+rapport = ventes.groupby("region", as_index=False).agg(
+    lignes=("ca", "size"),
+    montants_renseignes=("ca", "count"),
+    ca_total=("ca", "sum"),
+    ca_moyen=("ca", "mean"),
+    villes_distinctes=("ville", "nunique"),
+)
+rapport["part_du_total"] = rapport["ca_total"] / rapport["ca_total"].sum()
+print(rapport.round(3).to_string(index=False))
+```
+
+</Solution>
+
+<Exercise n="2" title="Enrichir une table de ventes par jointure contrôlée" level="Application">
+
+Disposez d'un `DataFrame` `commandes` avec `id_client`, `montant` et `canal`, et d'un référentiel `clients` avec `id`, `ville` et `segment`. Réalisez une jointure `left` avec `validate='many_to_one'` et `indicator=True`, puis affichez le nombre de commandes sans client correspondant. Ajoutez ensuite une colonne `ecart_segment` qui mesure l'écart entre le montant de chaque commande et la moyenne de son segment, en utilisant `transform`.
+
+</Exercise>
+
+<Solution>
+
+La jointure `many_to_one` vérifie l'unicité de `id` dans le référentiel, `_merge` isole les commandes orphelines, et `transform('mean')` diffuse la moyenne par segment sans modifier le nombre de lignes.
+
+```python title="exercice_2.py"
+import pandas as pd
+
+commandes = pd.DataFrame({
+    "id_client": [1, 2, 3, 4, 2],
+    "montant": [4200, 2750, 1800, 5100, 3100],
+    "canal": ["Web", "Boutique", "Web", "Boutique", "Web"],
+})
+clients = pd.DataFrame({
+    "id": [1, 2, 3],
+    "ville": ["Dakar", "Thiès", "Saint Louis"],
+    "segment": ["Pro", "Particulier", "Pro"],
+})
+fusion = pd.merge(
+    commandes, clients,
+    left_on="id_client", right_on="id",
+    how="left", validate="many_to_one", indicator=True,
+)
+print("Commandes sans client :", int((fusion["_merge"] == "left_only").sum()))
+fusion["moyenne_segment"] = fusion.groupby("segment")["montant"].transform("mean")
+fusion["ecart_segment"] = fusion["montant"] - fusion["moyenne_segment"]
+print(fusion[["id_client", "montant", "segment", "ecart_segment"]].round(1).to_string(index=False))
+```
+
+</Solution>
+
+<Exercise n="3" title="Tableau croisé mensuel et moyenne glissante" level="Approfondissement">
+
+Créez un `DataFrame` de dix observations réparties sur trois mois de 2026 avec `date`, `ville`, `canal` (`Boutique` ou `Web`) et `ca`. Convertissez la date avec `pd.to_datetime`, construisez une `pivot_table` du total des ventes par ville et par canal avec `fill_value=0` et `margins=True`, puis calculez la somme mensuelle avec `resample('MS')` sur un index daté et sa moyenne glissante sur deux périodes. Affichez les deux tableaux.
+
+</Exercise>
+
+<Solution>
+
+`pivot_table` agrège les doublons de clés et comble les cases vides, tandis que `resample('MS')` regroupe par début de mois sans dépréciation en Pandas 3.0.
+
+```python title="exercice_3.py"
+import pandas as pd
+
+ventes = pd.DataFrame({
+    "date": ["2026-01-05", "2026-01-12", "2026-01-19", "2026-02-02", "2026-02-09",
+             "2026-02-16", "2026-03-02", "2026-03-09", "2026-03-16", "2026-03-23"],
+    "ville": ["Dakar", "Dakar", "Thiès", "Dakar", "Thiès",
+              "Abidjan", "Dakar", "Thiès", "Abidjan", "Dakar"],
+    "canal": ["Web", "Boutique", "Web", "Boutique", "Boutique",
+              "Web", "Web", "Web", "Boutique", "Boutique"],
+    "ca": [4200, 1800, 2750, 4600, 2600, 1950, 3900, 2400, 2100, 3300],
+})
+ventes["date"] = pd.to_datetime(ventes["date"])
+croise = ventes.pivot_table(
+    index="ville", columns="canal", values="ca",
+    aggfunc="sum", fill_value=0, margins=True,
+)
+mensuel = ventes.set_index("date").resample("MS")["ca"].sum().to_frame("ca_mensuel")
+mensuel["glissante_2"] = mensuel["ca_mensuel"].rolling(window=2).mean()
+print("Ventes par ville et canal :")
+print(croise.to_string())
+print("Série mensuelle :")
+print(mensuel.round(1).to_string())
+```
+</Solution>

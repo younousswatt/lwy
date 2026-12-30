@@ -1,0 +1,55 @@
+# Régression linéaire simple et multiple
+
+## Objectifs
+
+Ce chapitre présente le modèle linéaire, l'ajustement par moindres carrés, la descente de gradient et les métriques adaptées à une cible numérique.
+
+## Modèle et hypothèses
+
+Pour une variable, le modèle est `y = b0 + b1 x + erreur`. En régression multiple, chaque caractéristique reçoit un coefficient. Les moindres carrés minimisent la somme des résidus au carré. La relation linéaire décrit une association conditionnelle ; elle ne prouve pas une causalité.
+
+```python title="droite_et_erreurs.py"
+import numpy as np
+
+x = np.array([1., 2., 3., 4.])
+y = np.array([3., 5., 7., 9.])
+A = np.column_stack([np.ones(x.size), x])
+biais, pente = np.linalg.lstsq(A, y, rcond=None)[0]
+prediction = biais + pente * x
+mae = np.mean(np.abs(y - prediction))
+print(f"biais={biais:.1f}, pente={pente:.1f}, MAE={mae:.1f}")
+```
+
+```output
+biais=1.0, pente=2.0, MAE=0.0
+```
+
+## Descente de gradient
+
+La descente de gradient met à jour les coefficients dans la direction qui diminue la fonction de coût. Le taux d'apprentissage contrôle la taille du pas. Un taux trop grand diverge ; un taux trop petit converge lentement. La standardisation des caractéristiques facilite le choix du taux lorsqu'elles n'ont pas la même échelle.
+
+```python title="gradient.py"
+import numpy as np
+
+x = np.array([1., 2., 3., 4.])
+y = 1 + 2 * x
+biais, pente = 0., 0.
+taux = 0.01
+for _ in range(2000):
+    erreur = biais + pente * x - y
+    biais -= taux * 2 * erreur.mean()
+    pente -= taux * 2 * (erreur * x).mean()
+print(round(biais, 2), round(pente, 2))
+```
+
+```output
+1.0 2.0
+```
+
+## Évaluation sans fuite
+
+Séparez apprentissage et test avant d'ajuster le modèle. MAE est interprétable dans l'unité de la cible, RMSE pénalise davantage les grandes erreurs et R² compare au prédicteur constant égal à la moyenne d'apprentissage. Inspectez les résidus selon la valeur prédite, le temps et les groupes : une bonne moyenne peut cacher une erreur systématique.
+
+## Exercice
+
+Utilisez un jeu de prix synthétique avec surface et nombre de pièces. Comparez un modèle à une caractéristique et un modèle multiple, puis calculez MAE, RMSE et R² sur un jeu de test intact.

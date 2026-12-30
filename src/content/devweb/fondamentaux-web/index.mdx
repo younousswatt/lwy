@@ -460,38 +460,7 @@ Créez une page HTML "Bonjour" qui répond aux critères suivants :
 Vérifiez la validité du HTML avec le validateur du W3C (https://validator.w3.org/).
 </Exercise>
 
-<Solution>
-```html
-<!doctype html>
-<html lang="fr">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Bonjour - Jean Dupont</title>
-  </head>
-  <body>
-    <h1>Bonjour, je suis Jean Dupont</h1>
-    <p>
-      Je suis passionné par le développement web et j'apprends à créer des sites
-      modernes et accessibles. Ce site est mon premier projet dans ce parcours.
-    </p>
-    <h2>Mes centres d'intérêt</h2>
-    <ul>
-      <li>Développement frontend</li>
-      <li>Design d'interface</li>
-      <li>Accessibilité web</li>
-      <li>Performance</li>
-    </ul>
-    <p>
-      Pour en savoir plus sur le HTML, consultez la
-      <a href="https://developer.mozilla.org/fr/docs/Web/HTML">documentation MDN</a>.
-    </p>
-  </body>
-</html>
-```
 
-Pour valider : ouvrez https://validator.w3.org/, collez votre code ou entrez l'URL locale, et vérifiez qu'aucune erreur n'est détectée.
-</Solution>
 
 ## Livrable
 
@@ -532,3 +501,17 @@ Créez une page HTML "Bonjour" servie localement. La page doit inclure :
 - [HTTP pour les développeurs](https://developer.mozilla.org/fr/docs/Web/HTTP) : Documentation approfondie sur le protocole HTTP, ses méthodes, en-têtes et codes de statut.
 - [Comment fonctionne Internet](https://www.youtube.com/watch?v=1uYy5zJs9UE) : Vidéo explicative (en anglais) sur l'infrastructure d'Internet, du DNS au routage.
 - [VS Code Documentation](https://code.visualstudio.com/docs) : Documentation officielle de VS Code pour maîtriser l'éditeur et ses extensions.
+
+## Mise en route sous Windows
+
+1. Installez Visual Studio Code et ouvrez un dossier de travail. Dans VS Code, choisissez **Terminal > Nouveau terminal** puis utilisez PowerShell :
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\Documents\site-lwy"
+Set-Location "$HOME\Documents\site-lwy"
+Get-Location
+```
+
+Creez `index.html`, enregistrez avec `Ctrl+S`, puis ouvrez-le dans Edge ou Chrome. Pour une URL locale stable, installez l'extension VS Code **Live Server**, faites un clic droit sur `index.html` et choisissez **Open with Live Server**. Arretez-le avec **Port: 5500** dans la barre d'etat.
+
+Dans PowerShell, `Get-ChildItem` liste les fichiers et `Set-Location` change de dossier. Dans les chemins Windows, utilisez `\`; dans les URL, utilisez `/`.

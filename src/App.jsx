@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import Layout from './components/layout/Layout.jsx';
+import Loader from './components/ui/Loader.jsx';
 
 const Home = lazy(() => import('./pages/Home.jsx'));
 const Track = lazy(() => import('./pages/Track.jsx'));
@@ -12,7 +13,7 @@ const NotFound = lazy(() => import('./pages/NotFound.jsx'));
 export default function App() {
   return (
     <Layout>
-      <Suspense fallback={<div className="page-loading" aria-label="Chargement" />}>
+      <Suspense fallback={<Loader label="Chargement de la page…" fullScreen />}>
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/parcours" element={<Track />} />

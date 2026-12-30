@@ -1,0 +1,574 @@
+# Concepts fondamentaux du Machine Learning
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous serez capable de :
+
+* Expliquer la différence entre programmation traditionnelle et apprentissage automatique à partir d'exemples concrets.
+* Utiliser le vocabulaire universel du Machine Learning (observation, caractéristique, cible, paramètres, hyperparamètres).
+* Distinguer les grands paradigmes d'apprentissage (supervisé, non supervisé, semi supervisé, renforcement) et choisir le bon cadre selon un problème métier.
+* Mettre en place une séparation propre entre données d'apprentissage et de test avec stratification.
+* Identifier une fuite de données et mesurer son impact sur l'évaluation d'un modèle.
+* Comparer un modèle réel à une baseline naïve pour juger sa valeur métier.
+* Réaliser un premier cycle complet d'entraînement et d'évaluation sur un jeu de données local.
+
+## Prérequis
+
+Ce chapitre suppose que vous maîtrisez les bases de Python (variables, fonctions, listes, dictionnaires) ainsi que les notions essentielles de NumPy et pandas vues dans les modules précédents du parcours. Aucune connaissance préalable en apprentissage automatique n'est requise.
+
+## Programmation traditionnelle et Machine Learning
+
+### Deux façons de résoudre un problème
+
+En programmation traditionnelle, un développeur observe un problème, formule des règles explicites, puis les code. Le programme reçoit des données en entrée, applique les règles, et produit un résultat. Le raisonnement est entièrement écrit par un humain.
+
+En apprentissage automatique (Machine Learning), la logique est inversée. On fournit au système des données historiques ainsi que les résultats attendus, et c'est l'algorithme qui ajuste un modèle capable de reproduire cette relation. On ne code plus la règle : on la fait émerger à partir des exemples.
+
+On peut résumer ainsi :
+
+* Programmation classique : données + règles donnent résultats.
+* Machine Learning : données + résultats donnent un modèle (une règle apprise).
+
+### Exemple comparé sur un cas simple
+
+Imaginons un opérateur de mobile money qui veut détecter les transactions suspectes. Une première approche consiste à écrire des seuils à la main. Une seconde approche consiste à apprendre un modèle à partir d'exemples étiquetés.
+
+```python
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score
+
+rng = np.random.default_rng(42)
+n = 400
+
+# Données simulées : montant, nombre d'opérations dans l'heure, indicateur nuit
+montant = rng.uniform(1, 500, size=n)
+nb_ops_heure = rng.integers(1, 15, size=n)
+est_nuit = rng.integers(0, 2, size=n)
+
+# Règle cachée (inconnue du modèle) qui génère la cible
+score_risque = 0.012 * montant + 0.35 * nb_ops_heure + 1.2 * est_nuit
+proba = 1 / (1 + np.exp(-(score_risque - 4.5)))
+y = (rng.uniform(0, 1, size=n) < proba).astype(int)
+X = np.column_stack([montant, nb_ops_heure, est_nuit])
+
+# Approche 1 : règle écrite à la main
+y_regle = ((montant > 250) & (nb_ops_heure >= 6)) | ((est_nuit == 1) & (montant > 180))
+y_regle = y_regle.astype(int)
+acc_regle = accuracy_score(y, y_regle)
+
+# Approche 2 : modèle appris sur les exemples
+modele = LogisticRegression(max_iter=1000)
+modele.fit(X, y)
+y_pred = modele.predict(X)
+acc_modele = accuracy_score(y, y_pred)
+
+print(f"Exactitude règle manuelle : {acc_regle:.3f}")
+print(f"Exactitude modèle appris  : {acc_modele:.3f}")
+print(f"Coefficients appris       : {np.round(modele.coef_[0], 3)}")
+print(f"Ordonnée à l'origine      : {modele.intercept_[0]:.3f}")
+```
+
+La règle manuelle repose sur des seuils choisis au feeling. Le modèle apprend des coefficients à partir des exemples et capture mieux la combinaison des facteurs. Quand les relations deviennent complexes (des dizaines de variables, des interactions non linéaires), écrire des règles à la main devient impraticable, tandis que l'apprentissage automatique reste efficace.
+
+## Le vocabulaire universel du Machine Learning
+
+Avant d'aller plus loin, il faut poser un vocabulaire commun. Ces termes reviendront dans tous les chapitres suivants.
+
+| Terme | Définition | Exemple concret |
+| --- | --- | --- |
+| Observation (instance, échantillon) | Une ligne du jeu de données, un cas individuel. | Une transaction mobile money. |
+| Caractéristique (feature, variable explicative) | Une colonne descriptive utilisée comme entrée. | Le montant, l'heure, le pays. |
+| Matrice des caractéristiques `X` | Tableau des entrées, de forme `(n_samples, n_features)`. | 10 000 lignes et 12 colonnes. |
+| Cible (label, variable à prédire) `y` | La valeur que l'on veut prédire. | Fraude ou non fraude. |
+| Ensemble d'apprentissage (train) | Partie des données utilisée pour ajuster le modèle. | 80 % des transactions historiques. |
+| Ensemble de validation | Partie utilisée pour régler les hyperparamètres. | 10 % réservés au réglage. |
+| Ensemble de test | Partie gardée intacte pour l'évaluation finale. | 10 % touchés une seule fois. |
+| Paramètre du modèle | Valeur apprise par `.fit()` à partir des données. | `coef_`, `intercept_`. |
+| Hyperparamètre | Réglage choisi avant l'entraînement, pas appris. | `max_depth`, `C`, nombre de voisins `k`. |
+
+<Callout type="info">
+
+Une confusion fréquente consiste à mélanger paramètre et hyperparamètre. Un paramètre est le résultat de l'apprentissage (le modèle le calcule). Un hyperparamètre est une décision humaine (ou un réglage automatique) prise avant l'appel à `.fit()`.
+
+</Callout>
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_breast_cancer
+
+# Charger un jeu de données local fourni par scikit learn
+donnees = load_breast_cancer()
+X = pd.DataFrame(donnees.data, columns=donnees.feature_names)
+y = pd.Series(donnees.target, name="cible")
+
+print("Forme de X :", X.shape)
+print("Forme de y :", y.shape)
+print("Noms des 5 premières caractéristiques :")
+print(list(X.columns[:5]))
+print("Classes de la cible :", list(donnees.target_names))
+print("Répartition de la cible :")
+print(y.value_counts().to_string())
+```
+
+Dans cet exemple, `X` contient 569 observations décrites par 30 caractéristiques numériques. La cible `y` vaut 0 ou 1 selon la classe. C'est la structure standard que vous retrouverez dans presque tous les problèmes supervisés.
+
+## Les grands paradigmes d'apprentissage
+
+### Apprentissage supervisé
+
+On dispose d'exemples pour lesquels la bonne réponse est connue. Le modèle apprend une fonction qui relie `X` à `y`.
+
+* **Régression** : la cible est continue (un prix, une température, un montant). Exemple : prédire le montant d'un crédit accordé à un client.
+* **Classification** : la cible est catégorielle. Binaire (fraude ou légitime), multiclasse (type de culture parmi plusieurs), ou multiétiquette (un article peut appartenir à plusieurs thèmes).
+
+### Apprentissage non supervisé
+
+Aucune cible n'est fournie. L'algorithme cherche une structure dans les données.
+
+* **Clustering** : regrouper des observations similaires (segmentation de clients télécoms).
+* **Réduction de dimension** : compresser les variables tout en gardant l'information utile.
+* **Détection d'anomalies** : repérer des comportements rares (panne réseau, transaction atypique).
+
+### Apprentissage semi supervisé
+
+On dispose de beaucoup de données brutes mais de peu d'étiquettes, car l'étiquetage est coûteux. Le modèle exploite à la fois les exemples étiquetés et la structure des exemples non étiquetés. Cas typique : imagerie médicale où seuls quelques clichés sont annotés par un expert.
+
+### Apprentissage par renforcement
+
+Un agent interagit avec un environnement. À chaque étape, il observe un état, choisit une action, reçoit une récompense (positive ou négative) et met à jour sa politique de décision pour maximiser la récompense cumulée. Exemples : pilotage d'un robot logistique, optimisation dynamique du prix dans une application de livraison.
+
+```python
+import pandas as pd
+
+comparaison = pd.DataFrame({
+    "Paradigme": [
+        "Supervisé",
+        "Non supervisé",
+        "Semi supervisé",
+        "Renforcement"
+    ],
+    "Données nécessaires": [
+        "X et y connus",
+        "X seulement",
+        "Peu de y, beaucoup de X",
+        "États, actions, récompenses"
+    ],
+    "Exemple métier": [
+        "Scoring crédit (fintech)",
+        "Segmentation clients (télécoms)",
+        "Diagnostic médical avec peu d'étiquettes",
+        "Optimisation de tournées (logistique)"
+    ],
+    "Question typique": [
+        "Prédire une valeur ou une classe",
+        "Découvrir des groupes ou des anomalies",
+        "Apprendre malgré le manque d'étiquettes",
+        "Quelle action maximise le gain cumulé"
+    ]
+})
+
+print(comparaison.to_string(index=False))
+```
+
+<Callout type="tip">
+
+Pour choisir un paradigme, posez d'abord cette question : « Ai-je une cible fiable à prédire ? ». Si oui, vous êtes en supervisé. Si non, regardez du côté du non supervisé. Si vous avez quelques étiquettes seulement, pensez au semi supervisé.
+
+</Callout>
+
+## Séparer les données : apprentissage et test
+
+### Pourquoi cette séparation est vitale
+
+Un modèle peut mémoriser les exemples qu'il a vus. S'il est évalué sur ces mêmes exemples, il obtiendra un score excellent sans pour autant être capable de généraliser à de nouveaux cas. C'est l'équivalent d'un étudiant qui apprend les réponses par cœur sans comprendre le cours.
+
+La règle de base est simple : on entraîne sur un ensemble d'apprentissage (train), puis on évalue sur un ensemble de test que le modèle n'a jamais vu. Le test est touché une seule fois, tout à la fin.
+
+### Stratification et reproductibilité
+
+La fonction `train_test_split` de scikit learn réalise cette séparation. Deux arguments sont essentiels :
+
+* `test_size=0.2` réserve 20 % des données pour le test.
+* `random_state=42` fige le tirage aléatoire pour obtenir un résultat reproductible.
+* `stratify=y` (en classification) force les proportions de classes à être identiques dans le train et dans le test. Sans stratification, un tirage malchanceux peut sur-représenter une classe dans le train et fausser l'évaluation.
+
+```python
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+
+donnees = load_breast_cancer()
+X, y = donnees.data, donnees.target
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+def proportions(cible):
+    valeurs, comptes = np.unique(cible, return_counts=True)
+    return {int(v): round(c / len(cible), 3) for v, c in zip(valeurs, comptes)}
+
+print("Taille train :", X_train.shape[0])
+print("Taille test  :", X_test.shape[0])
+print("Proportions globales :", proportions(y))
+print("Proportions train    :", proportions(y_train))
+print("Proportions test     :", proportions(y_test))
+```
+
+Les proportions sont identiques dans les trois ensembles. C'est exactement ce que garantit la stratification.
+
+## La fuite de données : l'erreur qui fausse tout
+
+### Définition
+
+La fuite de données (data leakage) se produit lorsqu'une information qui ne serait pas disponible au moment de la prédiction réelle se retrouve dans les données d'entraînement. Le modèle semble alors excellent en évaluation, mais s'effondre en production.
+
+### Deux formes courantes
+
+* **Fuite par prétraitement** : calculer une moyenne, un écart type ou une sélection de variables sur l'ensemble complet (train + test) avant la séparation. Le test influence alors indirectement l'entraînement.
+* **Fuite par variable proxy** : une colonne contient une information qui encode directement la cible (un identifiant de dossier médical qui révèle le diagnostic, un montant remboursé qui révèle la fraude).
+
+### Démonstration chiffrée
+
+```python
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import accuracy_score
+
+rng = np.random.default_rng(42)
+X, y = make_classification(
+    n_samples=1500, n_features=10, n_informative=5,
+    n_redundant=2, random_state=42
+)
+
+# On ajoute une variable fuyarde qui encode presque directement la cible
+variable_fuyarde = y + rng.normal(0, 0.1, size=len(y))
+X_fuite = np.column_stack([X, variable_fuyarde])
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X_fuite, y, test_size=0.2, random_state=42, stratify=y
+)
+
+# Mauvaise pratique : standardiser sur tout le jeu avant le split
+scaler_mauvais = StandardScaler()
+X_mauvais = scaler_mauvais.fit_transform(X_fuite)
+Xtr_m, Xte_m, ytr_m, yte_m = train_test_split(
+    X_mauvais, y, test_size=0.2, random_state=42, stratify=y
+)
+modele_mauvais = LogisticRegression(max_iter=1000)
+modele_mauvais.fit(Xtr_m, ytr_m)
+acc_mauvais = accuracy_score(yte_m, modele_mauvais.predict(Xte_m))
+
+# Bonne pratique : Pipeline qui ajuste le scaler sur le train uniquement
+X_train_sain, X_test_sain, y_train_sain, y_test_sain = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+pipeline_sain = Pipeline([
+    ("scaler", StandardScaler()),
+    ("modele", LogisticRegression(max_iter=1000))
+])
+pipeline_sain.fit(X_train_sain, y_train_sain)
+acc_sain = accuracy_score(y_test_sain, pipeline_sain.predict(X_test_sain))
+
+# Modèle avec fuite (variable fuyarde présente)
+pipeline_fuite = Pipeline([
+    ("scaler", StandardScaler()),
+    ("modele", LogisticRegression(max_iter=1000))
+])
+pipeline_fuite.fit(X_train, y_train)
+acc_fuite = accuracy_score(y_test, pipeline_fuite.predict(X_test))
+
+print(f"Score avec variable fuyarde (trompeur) : {acc_fuite:.3f}")
+print(f"Score avec prétraitement global        : {acc_mauvais:.3f}")
+print(f"Score honnête (pipeline propre)        : {acc_sain:.3f}")
+```
+
+Le modèle qui voit la variable fuyarde obtient un score presque parfait, mais ce score est illusoire : en production, cette variable n'existera pas sous cette forme. Le pipeline propre donne un score plus modeste mais honnête.
+
+<Callout type="warn">
+
+Tout prétraitement qui apprend une statistique sur les données (moyenne, écart type, vocabulaire, catégories) doit être ajusté uniquement sur l'ensemble d'apprentissage. Le pipeline de scikit learn est la protection la plus fiable contre cette erreur.
+
+</Callout>
+
+## La baseline : le modèle de référence à battre
+
+Avant de construire un modèle sophistiqué, il faut établir un point de comparaison naïf. Une baseline répond à la question : « Quel score obtient-on avec une stratégie triviale ? ».
+
+* `DummyClassifier(strategy='most_frequent')` prédit toujours la classe majoritaire.
+* `DummyClassifier(strategy='stratified')` prédit au hasard en respectant les proportions.
+* `DummyRegressor(strategy='mean')` prédit toujours la moyenne de la cible.
+
+Si votre modèle complexe ne bat pas la baseline, il n'apporte aucune valeur. C'est un garde-fou indispensable.
+
+```python
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.dummy import DummyClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score
+
+X, y = load_breast_cancer(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+dummy = DummyClassifier(strategy="most_frequent")
+dummy.fit(X_train, y_train)
+acc_dummy = accuracy_score(y_test, dummy.predict(X_test))
+
+modele = LogisticRegression(max_iter=5000)
+modele.fit(X_train, y_train)
+acc_modele = accuracy_score(y_test, modele.predict(X_test))
+
+print(f"Baseline (classe majoritaire) : {acc_dummy:.3f}")
+print(f"Régression logistique         : {acc_modele:.3f}")
+print(f"Gain par rapport à la baseline: {acc_modele - acc_dummy:.3f}")
+```
+
+## Premier cycle complet sur un jeu de données réel
+
+Mettons bout à bout toutes les étapes sur le jeu de données breast cancer fourni par scikit learn. L'objectif est de prédire si une tumeur est maligne ou bénigne à partir de mesures numériques.
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.dummy import DummyClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score
+
+# 1. Chargement et inspection
+donnees = load_breast_cancer()
+X = pd.DataFrame(donnees.data, columns=donnees.feature_names)
+y = pd.Series(donnees.target, name="cible")
+
+print("Dimensions :", X.shape)
+print("Classes    :", list(donnees.target_names))
+print("Aperçu des 3 premières lignes (5 colonnes) :")
+print(X.iloc[:3, :5].to_string(index=False))
+
+# 2. Séparation train / test stratifiée
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+# 3. Baseline
+dummy = DummyClassifier(strategy="most_frequent")
+dummy.fit(X_train, y_train)
+acc_dummy = accuracy_score(y_test, dummy.predict(X_test))
+
+# 4. Modèle simple
+modele = LogisticRegression(max_iter=5000)
+modele.fit(X_train, y_train)
+acc_train = accuracy_score(y_train, modele.predict(X_train))
+acc_test = accuracy_score(y_test, modele.predict(X_test))
+
+print(f"Baseline (majoritaire) : {acc_dummy:.4f}")
+print(f"Exactitude train       : {acc_train:.4f}")
+print(f"Exactitude test        : {acc_test:.4f}")
+print(f"Nombre de paramètres   : {modele.coef_.shape[1]} coefficients + 1 biais")
+```
+
+On observe plusieurs choses importantes. Le modèle bat nettement la baseline, ce qui confirme qu'il a appris un signal utile. Les scores train et test sont proches, ce qui suggère une bonne généralisation sur ce jeu de données. Les paramètres appris (les 30 coefficients et l'ordonnée à l'origine) ont été calculés par `.fit()` à partir des données d'entraînement uniquement.
+
+<Callout type="tip">
+
+Un premier modèle doit être simple et rapide. Il sert de point de départ. On ne passe à des modèles plus complexes que si la baseline est battue et si l'écart entre train et test reste maîtrisé.
+
+</Callout>
+
+## Pièges classiques et bonnes pratiques
+
+* **Évaluer sur le train** : un score calculé sur les données d'entraînement mesure la mémorisation, pas la généralisation. Gardez toujours un jeu de test intact.
+* **Oublier la stratification** : sur une cible déséquilibrée (par exemple 2 % de fraude), un split non stratifié peut vider le test de sa classe rare.
+* **Fuite de données** : tout calcul de statistique (moyenne, échelle, sélection de variables) doit se faire après le split et uniquement sur le train. Utilisez un `Pipeline`.
+* **Variable proxy** : inspectez vos colonnes. Un identifiant, un code postal ou une date de traitement peut encoder la cible de façon détournée.
+* **Oublier la baseline** : sans point de comparaison naïf, un score de 0,95 peut sembler excellent alors que la classe majoritaire représente déjà 95 % des cas.
+* **Comparer des modèles sur le test plusieurs fois** : chaque ajustement guidé par le score de test transforme le test en ensemble de validation déguisé. Gardez un vrai jeu final ou utilisez une validation croisée.
+
+<Callout type="warn">
+
+Le jeu de test est un juge final. Si vous le consultez à chaque essai pour choisir un modèle, vous finissez par l'optimiser involontairement et vous perdez toute garantie de généralisation.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Élément | Rôle | Exemple |
+| --- | --- | --- |
+| `X` | Matrice des caractéristiques d'entrée | `X.shape` donne `(569, 30)` |
+| `y` | Cible à prédire | `0` ou `1` en classification binaire |
+| `train_test_split` | Séparer apprentissage et test | `train_test_split(X, y, test_size=0.2, stratify=y)` |
+| `fit(X, y)` | Apprendre les paramètres du modèle | `modele.fit(X_train, y_train)` |
+| `predict(X)` | Produire une prédiction | `modele.predict(X_test)` |
+| `DummyClassifier` | Baseline naïve à battre | `DummyClassifier(strategy='most_frequent')` |
+| `Pipeline` | Enchaîner étapes sans fuite de données | `Pipeline([('scaler', StandardScaler()), ('clf', LogisticRegression())])` |
+
+Points essentiels à retenir :
+
+* Le Machine Learning apprend une règle à partir de données et de résultats, au lieu de coder la règle à la main.
+* Le vocabulaire de base (observation, feature, cible, paramètre, hyperparamètre) structure tout raisonnement en ML.
+* La séparation train/test (idéalement stratifiée) est la condition minimale d'une évaluation honnête.
+* La fuite de données gonfle artificiellement les scores et conduit à des modèles inutiles en production.
+* Une baseline naïve est le point de départ obligatoire avant tout modèle plus sophistiqué.
+
+À la fin de ce chapitre, vous savez formuler un problème de ML, préparer un jeu d'apprentissage propre, entraîner un premier modèle et juger son score de façon honnête. Le livrable attendu est un petit script Python qui charge un dataset local, effectue un split stratifié, compare une baseline à un modèle simple et affiche les scores.
+
+## Exercices d'application
+
+<Exercise n="1" title="Identifier le vocabulaire sur un cas métier" level="Échauffement">
+
+Un opérateur télécoms veut prédire si un client va résilier son abonnement le mois prochain. Il dispose d'un historique de 50 000 clients avec les colonnes suivantes : ancienneté en mois, montant mensuel, nombre d'appels au service client, type de forfait, et une colonne « résiliation » valant oui ou non.
+
+1. Identifiez `X`, `y`, le nombre d'observations et le type de problème (régression ou classification).
+2. Citez deux paramètres possibles d'un modèle et deux hyperparamètres que vous pourriez régler.
+3. Expliquez pourquoi il faut une séparation train/test avant l'entraînement.
+
+</Exercise>
+
+<Solution>
+
+1. `X` est la matrice formée par les 4 colonnes descriptives (ancienneté, montant mensuel, nombre d'appels, type de forfait). `y` est la colonne « résiliation ». Il y a 50 000 observations. C'est un problème de classification binaire supervisée (résiliation oui ou non).
+2. Paramètres appris : les coefficients et l'ordonnée à l'origine d'une régression logistique (`coef_`, `intercept_`). Hyperparamètres choisis avant l'entraînement : la force de régularisation `C` de la régression logistique, ou le nombre de voisins `k` d'un modèle KNN.
+3. Sans séparation, le modèle serait évalué sur des exemples déjà vus pendant l'entraînement. Le score mesurerait la mémorisation et non la capacité à prédire la résiliation de nouveaux clients.
+
+```python
+import pandas as pd
+
+# Représentation schématique du problème
+colonnes = ["anciennete_mois", "montant_mensuel", "appels_service", "type_forfait", "resiliation"]
+exemple = pd.DataFrame([
+    [24, 15000, 2, "prepaye", "non"],
+    [3, 45000, 7, "postpaye", "oui"],
+], columns=colonnes)
+
+X = exemple.drop(columns=["resiliation"])
+y = exemple["resiliation"]
+
+print("Colonnes de X :", list(X.columns))
+print("Cible y       :", y.name)
+print("Type de problème : classification binaire supervisée")
+```
+
+</Solution>
+
+<Exercise n="2" title="Construire une baseline et un modèle" level="Application">
+
+À partir du jeu de données `load_wine` de scikit learn (classification en 3 classes), réalisez un script complet qui :
+
+1. Charge les données et affiche la forme de `X` et la répartition de `y`.
+2. Effectue un split stratifié (80 % train, 20 % test).
+3. Calcule la baseline `most_frequent`.
+4. Entraîne une `LogisticRegression(max_iter=5000)` et compare les scores train et test.
+
+</Exercise>
+
+<Solution>
+
+La démarche consiste à suivre le cycle complet : chargement, inspection, séparation stratifiée, baseline, modèle, comparaison. La stratification est importante car les 3 classes ne sont pas parfaitement équilibrées.
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_wine
+from sklearn.model_selection import train_test_split
+from sklearn.dummy import DummyClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score
+
+# 1. Chargement
+donnees = load_wine()
+X = pd.DataFrame(donnees.data, columns=donnees.feature_names)
+y = pd.Series(donnees.target, name="classe")
+
+print("Forme de X :", X.shape)
+print("Répartition de y :")
+print(y.value_counts().sort_index().to_string())
+
+# 2. Split stratifié
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+# 3. Baseline
+dummy = DummyClassifier(strategy="most_frequent")
+dummy.fit(X_train, y_train)
+acc_dummy = accuracy_score(y_test, dummy.predict(X_test))
+
+# 4. Modèle
+modele = LogisticRegression(max_iter=5000)
+modele.fit(X_train, y_train)
+acc_train = accuracy_score(y_train, modele.predict(X_train))
+acc_test = accuracy_score(y_test, modele.predict(X_test))
+
+print(f"Baseline majoritaire : {acc_dummy:.4f}")
+print(f"Score train          : {acc_train:.4f}")
+print(f"Score test           : {acc_test:.4f}")
+```
+
+</Solution>
+
+<Exercise n="3" title="Détecter une fuite de données" level="Approfondissement">
+
+On vous donne le scénario suivant : un data scientist construit un modèle de détection de fraude. Avant de séparer les données, il normalise toutes les colonnes avec `StandardScaler` sur le jeu complet, puis il ajoute une colonne « montant_remboursé » qui vaut zéro pour les transactions légitimes et une valeur positive pour les fraudes confirmées.
+
+1. Identifiez deux sources de fuite de données dans ce scénario.
+2. Proposez une correction pour chacune.
+3. Écrivez un petit exemple de code qui illustre la version corrigée avec un `Pipeline`.
+
+</Exercise>
+
+<Solution>
+
+1. Première fuite : la normalisation est calculée sur le jeu complet, donc la moyenne et l'écart type du test contaminent l'entraînement. Deuxième fuite : la colonne « montant_remboursé » est une conséquence de la fraude (on rembourse après détection), elle n'est pas disponible au moment de la prédiction.
+2. Correction de la première fuite : placer le `StandardScaler` dans un `Pipeline` afin qu'il soit ajusté uniquement sur le train. Correction de la seconde fuite : supprimer la colonne « montant_remboursé » des caractéristiques d'entrée et ne conserver que les informations connues au moment de la transaction.
+3. Le code ci-dessous montre la version corrigée.
+
+```python
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import accuracy_score
+
+rng = np.random.default_rng(42)
+n = 600
+
+# Caractéristiques disponibles au moment de la transaction
+montant = rng.uniform(5, 500, size=n)
+nb_ops = rng.integers(1, 12, size=n)
+est_nuit = rng.integers(0, 2, size=n)
+X = np.column_stack([montant, nb_ops, est_nuit])
+
+# Cible
+score = 0.01 * montant + 0.3 * nb_ops + 1.1 * est_nuit
+y = (score + rng.normal(0, 0.8, size=n) > 4.5).astype(int)
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+# Pipeline propre : le scaler est ajusté sur le train uniquement
+modele_propre = Pipeline([
+    ("scaler", StandardScaler()),
+    ("clf", LogisticRegression(max_iter=1000))
+])
+modele_propre.fit(X_train, y_train)
+acc = accuracy_score(y_test, modele_propre.predict(X_test))
+
+print("Colonnes utilisées : montant, nb_ops, est_nuit")
+print("Colonne exclue     : montant_rembourse (fuite)")
+print(f"Exactitude test (pipeline propre) : {acc:.3f}")
+```
+
+</Solution>

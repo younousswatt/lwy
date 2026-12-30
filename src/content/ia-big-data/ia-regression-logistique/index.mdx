@@ -1,0 +1,703 @@
+# Régression logistique et classification probabiliste
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous serez capable de :
+
+- Expliquer pourquoi la régression logistique est un algorithme de classification et pas de régression au sens usuel.
+- Décrire le rôle de la fonction sigmoïde, du logit et des probabilités dans la prise de décision.
+- Implémenter une régression logistique from scratch en NumPy et comparer le résultat avec scikit learn.
+- Lire et interpréter les coefficients, les log odds et les odds ratios d'un modèle.
+- Ajuster la régularisation, le seuil de décision et la stratégie multiclasse pour un problème réel.
+- Diagnostiquer les problèmes de convergence et de mise à l'échelle des variables.
+
+## Prérequis
+
+Ce chapitre suppose que vous maîtrisez les bases de Python, NumPy et pandas vues dans les modules précédents, ainsi que les notions d'apprentissage supervisé, de séparation entraînement test et de régression linéaire introduites dans les modules Fondamentaux du Machine Learning et Régression linéaire. Une connaissance élémentaire des probabilités et du logarithme est utile.
+
+## Pourquoi ne pas utiliser la régression linéaire pour classifier
+
+Le nom « régression logistique » est trompeur. Il s'agit bien d'un modèle de **classification**. La sortie utile n'est pas une valeur continue quelconque, mais une probabilité d'appartenance à une classe, puis une décision de classe.
+
+Imaginons un problème binaire : prédire si un client va résilier son abonnement (classe 1) ou non (classe 0) à partir d'un score d'usage. Une régression linéaire ajuste une droite. Cette droite peut produire des valeurs négatives ou supérieures à 1, ce qui n'a aucun sens comme probabilité. Pire, un point très éloigné peut faire pivoter la droite et changer la classification de points pourtant bien séparés.
+
+Le code suivant montre ce phénomène avec un jeu de données simple.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.metrics import accuracy_score
+
+rng = np.random.default_rng(42)
+# Deux groupes bien séparés
+x0 = rng.normal(loc=2.0, scale=0.5, size=40)
+x1 = rng.normal(loc=6.0, scale=0.5, size=40)
+X = np.concatenate([x0, x1]).reshape(-1, 1)
+y = np.array([0] * 40 + [1] * 40)
+
+# Ajout d'un point aberrant très éloigné côté classe 1
+X_out = np.vstack([X, [[60.0]]])
+y_out = np.concatenate([y, [1]])
+
+def eval_linear(X_train, y_train, X_eval, y_eval):
+    lin = LinearRegression().fit(X_train, y_train)
+    pred = (lin.predict(X_eval) >= 0.5).astype(int)
+    return accuracy_score(y_eval, pred), lin.coef_[0], lin.intercept_
+
+acc_avant, coef_avant, inter_avant = eval_linear(X, y, X, y)
+acc_apres, coef_apres, inter_apres = eval_linear(X_out, y_out, X, y)
+
+log = LogisticRegression().fit(X, y)
+acc_log_avant = accuracy_score(y, log.predict(X))
+log2 = LogisticRegression().fit(X_out, y_out)
+acc_log_apres = accuracy_score(y, log2.predict(X))
+
+print("Régression linéaire (sans valeur aberrante)")
+print(f"  Exactitude : {acc_avant:.3f} | pente : {coef_avant:.4f}")
+print("Régression linéaire (avec valeur aberrante)")
+print(f"  Exactitude : {acc_apres:.3f} | pente : {coef_apres:.4f}")
+print("Régression logistique")
+print(f"  Exactitude sans aberrant : {acc_log_avant:.3f}")
+print(f"  Exactitude avec aberrant : {acc_log_apres:.3f}")
+```
+
+On observe que la droite de régression linéaire peut être tirée vers le point extrême, ce qui dégrade la séparation. La régression logistique, elle, modélise une probabilité bornée et reste stable. C'est la première raison de l'utiliser pour la classification.
+
+<Callout type="info">
+
+Le terme « régression » vient du fait que le modèle ajuste une régression sur le logit (le logarithme des cotes). La sortie finale reste une décision de classe obtenue en seuillant une probabilité.
+
+</Callout>
+
+## La fonction sigmoïde et le score linéaire
+
+### La sigmoïde : transformer un score en probabilité
+
+La régression logistique commence comme un modèle linéaire. On calcule un score réel `z` :
+
+`z = w1 * x1 + w2 * x2 + ... + b`
+
+Ce score peut prendre n'importe quelle valeur réelle. Pour le transformer en probabilité entre 0 et 1, on applique la fonction sigmoïde (aussi appelée fonction logistique) :
+
+`sigma(z) = 1 / (1 + exp(valeur opposée de z))`
+
+Ses propriétés sont essentielles :
+
+- `sigma(0) = 0.5` : un score nul correspond à une probabilité de 50 %.
+- La sortie est toujours comprise entre 0 et 1.
+- La courbe est symétrique : `sigma(valeur opposée de z) = 1 moins sigma(z)`.
+- Sa dérivée est simple : `sigma'(z) = sigma(z) * (1 moins sigma(z))`, ce qui facilite l'optimisation.
+- Plus la pente est forte, plus la transition autour de 0 est abrupte.
+
+En pratique, on utilise `scipy.special.expit`, une implémentation numériquement stable. La formule naïve avec `exp` peut déborder pour des valeurs très négatives.
+
+```python
+import numpy as np
+from scipy.special import expit
+
+z_test = np.array([-1000.0, -10.0, 0.0, 10.0, 1000.0])
+
+def sigmoid_naive(z):
+    return 1 / (1 + np.exp(-z))
+
+# expit gère les valeurs extrêmes sans overflow
+stable = expit(z_test)
+print("z        -> expit(z)")
+for z, p in zip(z_test, stable):
+    print(f"{z:>8.0f} -> {p:.6f}")
+
+# La version naïve peut produire un avertissement sur les grandes valeurs
+with np.errstate(over='ignore'):
+    naive = sigmoid_naive(z_test)
+print("Naïf sur 1000 :", naive[-1])
+print("Stable sur 1000 :", stable[-1])
+```
+
+Le résultat montre que `expit` renvoie proprement 0 ou 1 aux extrêmes, sans débordement numérique. C'est l'implémentation à privilégier.
+
+### Visualiser l'effet de la pente
+
+La pente du score linéaire contrôle la raideur de la sigmoïde. Une pente faible donne une transition douce, une pente forte donne une décision presque binaire.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.special import expit
+
+z = np.linspace(-8, 8, 400)
+pentes = [0.5, 1.0, 3.0]
+couleurs = ['#6439ff', '#4f75ff', '#00ccdd']
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+for w, c in zip(pentes, couleurs):
+    ax.plot(z, expit(w * z), color=c, linewidth=2, label=f'pente w = {w}')
+ax.axhline(0.5, color='#888888', linestyle='--', linewidth=1, label='seuil y = 0,5')
+ax.axvline(0.0, color='#cccccc', linestyle=':', linewidth=1)
+ax.set_title("Fonction sigmoïde pour différentes pentes")
+ax.set_xlabel("Score linéaire z")
+ax.set_ylabel("Probabilité prédite")
+ax.set_ylim(-0.05, 1.05)
+ax.legend()
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+Ce graphique aide à comprendre que le modèle ne renvoie pas seulement une classe : il renvoie une confiance graduelle, pilotée par la distance au seuil.
+
+### Logit et odds (cotes)
+
+La régression logistique modélise le logarithme des cotes (log odds, ou logit) comme une fonction linéaire :
+
+`log(p / (1 moins p)) = w.X + b`
+
+La cote (odds) est le rapport entre la probabilité de l'événement et la probabilité de son contraire. Si `p = 0,8`, alors la cote vaut `0,8 / 0,2 = 4`, ce qui se lit « 4 contre 1 ». Si `p = 0,2`, la cote vaut `0,25`.
+
+Cette formulation est précieuse car elle rend les coefficients interprétables : ajouter 1 à une variable augmente le logit d'une quantité égale à son coefficient.
+
+## Probabilités, seuil de décision et classes
+
+### Lire `predict_proba`
+
+Avec scikit learn, `predict_proba(X)` renvoie une matrice à deux colonnes pour un problème binaire : probabilité de la classe 0, puis probabilité de la classe 1. La somme des deux colonnes vaut 1 sur chaque ligne.
+
+```python
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+
+X, y = make_classification(n_samples=400, n_features=2, n_redundant=0,
+                           n_informative=2, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+
+proba = modele.predict_proba(X_test[:6])
+pred = modele.predict(X_test[:6])
+classes = modele.named_steps['logreg'].classes_
+
+print("Classes du modèle :", classes)
+print("Colonnes predict_proba : [P(classe 0), P(classe 1)]")
+for i in range(6):
+    p0, p1 = proba[i]
+    print(f"ligne {i} -> p0={p0:.3f} p1={p1:.3f} somme={p0+p1:.3f} pred={pred[i]}")
+print("Seuil 0,5 :", (proba[:, 1] >= 0.5).astype(int)[:6])
+```
+
+Deux points de vigilance :
+
+- L'ordre des colonnes de `predict_proba` correspond à `model.classes_`. Si vos étiquettes sont des chaînes ou dans un ordre inattendu, ne supposez jamais que la colonne 1 correspond à la classe « positive » métier sans vérifier.
+- `predict` utilise par défaut le seuil 0,5 sur la probabilité de la classe positive. On peut choisir un autre seuil selon le coût des erreurs (nous y reviendrons au chapitre sur les métriques de classification).
+
+<Callout type="warn">
+
+Ne lisez jamais `predict_proba` sans vérifier `classes_`. Dans un projet réel, la classe positive peut être codée `"oui"`, `"churn"` ou `1` selon le jeu de données. L'ordre des colonnes suit `classes_`, pas votre intuition.
+
+</Callout>
+
+## Fonction de coût : l'entropie croisée binaire
+
+### Intuition
+
+Pour entraîner le modèle, on cherche les coefficients qui rendent les probabilités prédites cohérentes avec les vraies étiquettes. La fonction utilisée est l'entropie croisée binaire (log loss) :
+
+`L(y, p) = moyenne de la perte par exemple`
+
+Pour un exemple de classe 1, la perte vaut la valeur opposée de `log(p)`. Si le modèle prédit `p = 0,99`, la perte est petite. S'il prédit `p = 0,01` alors que la vérité est 1, la perte devient très grande. Le modèle est donc fortement pénalisé quand il est confiant et se trompe.
+
+### Calculer et comparer la perte
+
+On calcule la log loss à la main en NumPy en « clippant » les probabilités pour éviter `log(0)`, puis on compare avec `sklearn.metrics.log_loss`.
+
+```python
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import log_loss
+
+X, y = make_classification(n_samples=600, n_features=4, n_informative=3,
+                           n_redundant=0, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+p = modele.predict_proba(X_test)[:, 1]
+
+# Clip pour éviter log(0) et log(1) exact
+eps = 1e-15
+p_safe = np.clip(p, eps, 1 - eps)
+loss_manuelle = -np.mean(y_test * np.log(p_safe) + (1 - y_test) * np.log(1 - p_safe))
+loss_sklearn = log_loss(y_test, p)
+
+print(f"Log loss manuelle  : {loss_manuelle:.6f}")
+print(f"Log loss sklearn   : {loss_sklearn:.6f}")
+print(f"Écart absolu       : {abs(loss_manuelle - loss_sklearn):.12f}")
+```
+
+Le clipping est un détail d'implémentation important : sans lui, une probabilité numérique exactement égale à 0 ferait apparaître un logarithme infini.
+
+### Visualiser la pénalité
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+
+p = np.linspace(0.001, 0.999, 400)
+perte_y1 = -np.log(p)        # vraie classe = 1
+perte_y0 = -np.log(1 - p)    # vraie classe = 0
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(p, perte_y1, color='#6439ff', linewidth=2, label='Vraie classe = 1 : perte = log(p) négatif')
+ax.plot(p, perte_y0, color='#00ccdd', linewidth=2, label='Vraie classe = 0 : perte = log(1 moins p) négatif')
+ax.set_title("Pénalité de l'entropie croisée selon la probabilité prédite")
+ax.set_xlabel("Probabilité prédite p pour la classe 1")
+ax.set_ylabel("Perte")
+ax.set_ylim(0, 5)
+ax.legend()
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+La courbe montre bien l'asymétrie utile : se tromper avec confiance coûte beaucoup plus cher que se tromper avec prudence.
+
+## Entraîner une régression logistique from scratch
+
+### Descente de gradient pas à pas
+
+Pour comprendre ce que fait scikit learn, implémentons l'entraînement en NumPy. On initialise les poids à zéro, on calcule la sigmoïde, puis on met à jour les paramètres dans la direction opposée au gradient de la log loss.
+
+```python
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score
+
+rng = np.random.default_rng(42)
+X, y = make_classification(n_samples=400, n_features=2, n_redundant=0,
+                           n_informative=2, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+scaler = StandardScaler()
+Xtr = scaler.fit_transform(X_train)
+Xte = scaler.transform(X_test)
+
+def sigmoid(z):
+    z = np.clip(z, -500, 500)
+    return 1 / (1 + np.exp(-z))
+
+def log_loss(y_true, p):
+    p = np.clip(p, 1e-15, 1 - 1e-15)
+    return -np.mean(y_true * np.log(p) + (1 - y_true) * np.log(1 - p))
+
+n, d = Xtr.shape
+w = np.zeros(d)
+b = 0.0
+lr = 0.1
+iterations = 500
+
+for it in range(iterations + 1):
+    z = Xtr @ w + b
+    p = sigmoid(z)
+    if it in [0, 50, 100, 250, 500]:
+        perte = log_loss(y_train, p)
+        print(f"itération {it:>3} | perte = {perte:.4f}")
+    grad_w = (1 / n) * (Xtr.T @ (p - y_train))
+    grad_b = np.mean(p - y_train)
+    w = w - lr * grad_w
+    b = b - lr * grad_b
+
+p_test = sigmoid(Xte @ w + b)
+pred_scratch = (p_test >= 0.5).astype(int)
+acc_scratch = accuracy_score(y_test, pred_scratch)
+
+modele = LogisticRegression(max_iter=2000, random_state=42)
+modele.fit(Xtr, y_train)
+acc_sklearn = accuracy_score(y_test, modele.predict(Xte))
+
+print(f"Exactitude from scratch : {acc_scratch:.4f}")
+print(f"Exactitude sklearn      : {acc_sklearn:.4f}")
+print(f"Poids scratch           : {np.round(w, 4)}")
+print(f"Poids sklearn           : {np.round(modele.coef_[0], 4)}")
+```
+
+La perte diminue régulièrement. Les poids obtenus sont proches de ceux de scikit learn. Les petites différences viennent du solveur, de la régularisation implicite et du critère d'arrêt.
+
+### Visualiser la frontière de décision
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+
+X, y = make_classification(n_samples=400, n_features=2, n_redundant=0,
+                           n_informative=2, random_state=42)
+scaler = StandardScaler()
+Xs = scaler.fit_transform(X)
+
+modele = LogisticRegression(max_iter=2000, random_state=42)
+modele.fit(Xs, y)
+
+x_min, x_max = Xs[:, 0].min() - 1, Xs[:, 0].max() + 1
+y_min, y_max = Xs[:, 1].min() - 1, Xs[:, 1].max() + 1
+xx, yy = np.meshgrid(np.linspace(x_min, x_max, 300),
+                     np.linspace(y_min, y_max, 300))
+grille = np.c_[xx.ravel(), yy.ravel()]
+proba = modele.predict_proba(grille)[:, 1].reshape(xx.shape)
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+contour = ax.contourf(xx, yy, proba, levels=20, cmap='coolwarm', alpha=0.35)
+ax.contour(xx, yy, proba, levels=[0.5], colors='#6439ff', linewidths=2)
+ax.scatter(Xs[y == 0, 0], Xs[y == 0, 1], color='#4f75ff', s=20, alpha=0.7, label='Classe 0')
+ax.scatter(Xs[y == 1, 0], Xs[y == 1, 1], color='#00ccdd', s=20, alpha=0.7, label='Classe 1')
+ax.set_title("Frontière de décision de la régression logistique")
+ax.set_xlabel("Variable 1 (standardisée)")
+ax.set_ylabel("Variable 2 (standardisée)")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+La ligne violette correspond au seuil de probabilité 0,5. Les zones colorées montrent la probabilité prédite : plus on s'éloigne de la frontière, plus le modèle est confiant.
+
+## Régularisation, solveurs et multiclasse
+
+### Le rôle de C
+
+Le paramètre `C` contrôle l'inverse de la force de régularisation. Un `C` petit impose une forte régularisation : les coefficients sont tirés vers zéro, la frontière est plus simple. Un `C` grand laisse le modèle coller davantage aux données.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+
+X, y = make_classification(n_samples=600, n_features=10, n_informative=5,
+                           n_redundant=2, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+valeurs_C = np.logspace(-3, 2, 8)
+print("C        | norme coef | score train | score test")
+for C in valeurs_C:
+    modele = Pipeline([
+        ('scaler', StandardScaler()),
+        ('logreg', LogisticRegression(C=C, max_iter=2000, random_state=42))
+    ])
+    modele.fit(X_train, y_train)
+    coef = modele.named_steps['logreg'].coef_[0]
+    norme = np.linalg.norm(coef)
+    s_tr = modele.score(X_train, y_train)
+    s_te = modele.score(X_test, y_test)
+    print(f"{C:8.3f} | {norme:10.4f} | {s_tr:11.4f} | {s_te:10.4f}")
+```
+
+On cherche une zone où le score de test est bon sans que les coefficients explosent. C'est une lecture classique du compromis biais variance.
+
+### Solveurs et convergence
+
+Quelques repères utiles :
+
+- `lbfgs` : solveur par défaut, robuste, adapté à la pénalité L2.
+- `liblinear` : intéressant pour les petits jeux de données binaires et pour les pénalités L1 ou L2.
+- `saga` : adapté aux grands volumes et aux pénalités L1 ou L2.
+
+Le paramètre `max_iter` doit être suffisamment grand. Si le modèle n'a pas convergé, scikit learn peut émettre un avertissement de convergence. En pratique, combinez `StandardScaler`, `max_iter=2000` (ou plus) et un solveur adapté.
+
+<Callout type="tip">
+
+La mise à l'échelle des variables améliore presque toujours la convergence de la régression logistique. Dans un pipeline, placez `StandardScaler` avant `LogisticRegression`.
+
+</Callout>
+
+### Multiclasse sur Iris
+
+En sklearn 1.10, la régression logistique gère le multiclasse de façon native (stratégie multinomiale / softmax) sans passer l'ancien paramètre `multi_class`. On peut aussi utiliser une stratégie un contre le reste avec `OneVsRestClassifier`.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.multiclass import OneVsRestClassifier
+from sklearn.metrics import accuracy_score, confusion_matrix
+
+iris = load_iris()
+X_train, X_test, y_train, y_test = train_test_split(
+    iris.data, iris.target, test_size=0.3, random_state=42, stratify=iris.target)
+
+softmax = Pipeline([
+    ('scaler', StandardScaler()),
+    ('clf', LogisticRegression(max_iter=2000, random_state=42))
+])
+ovr = Pipeline([
+    ('scaler', StandardScaler()),
+    ('clf', OneVsRestClassifier(LogisticRegression(max_iter=2000, random_state=42)))
+])
+
+softmax.fit(X_train, y_train)
+ovr.fit(X_train, y_train)
+
+pred_soft = softmax.predict(X_test)
+pred_ovr = ovr.predict(X_test)
+
+print("Softmax (natif)")
+print(f"  Exactitude : {accuracy_score(y_test, pred_soft):.4f}")
+print("  Matrice de confusion :")
+print(confusion_matrix(y_test, pred_soft))
+print("OneVsRest")
+print(f"  Exactitude : {accuracy_score(y_test, pred_ovr):.4f}")
+print("  Matrice de confusion :")
+print(confusion_matrix(y_test, pred_ovr))
+```
+
+Les deux approches sont proches sur Iris. Sur des problèmes plus grands ou déséquilibrés, la différence peut devenir significative. Le point clé est de comparer avec une évaluation propre.
+
+## Interpréter les coefficients et les odds ratios
+
+Un coefficient positif augmente le logit, donc augmente la probabilité de la classe positive. Un coefficient négatif la diminue. Pour rendre cela plus parlant, on peut transformer un coefficient en odds ratio avec l'exponentielle : `odds_ratio = exp(coef)`.
+
+Un odds ratio supérieur à 1 augmente la cote de la classe positive quand la variable augmente d'une unité. Un odds ratio entre 0 et 1 la diminue. Attention : cette lecture suppose des variables sur des échelles comparables, d'où l'intérêt de standardiser.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+
+data = load_breast_cancer()
+X_train, X_test, y_train, y_test = train_test_split(
+    data.data, data.target, test_size=0.3, random_state=42, stratify=data.target)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=3000, random_state=42))
+])
+modele.fit(X_train, y_train)
+
+coef = modele.named_steps['logreg'].coef_[0]
+odds = np.exp(coef)
+table = pd.DataFrame({
+    'variable': data.feature_names,
+    'coefficient': coef,
+    'odds_ratio': odds
+})
+# On affiche les 8 variables les plus influentes en valeur absolue
+table['impact_abs'] = table['coefficient'].abs()
+vue = table.sort_values('impact_abs', ascending=False).head(8).drop(columns='impact_abs')
+vue['coefficient'] = vue['coefficient'].map(lambda v: round(v, 3))
+vue['odds_ratio'] = vue['odds_ratio'].map(lambda v: round(v, 3))
+print(vue.to_string(index=False))
+print(f"Score test : {modele.score(X_test, y_test):.4f}")
+```
+
+Cette table donne une lecture métier utile : quelles variables poussent la prédiction vers la classe positive, et avec quelle intensité.
+
+## Pièges classiques et bonnes pratiques
+
+Les erreurs les plus fréquentes avec la régression logistique sont les suivantes.
+
+- Oublier la mise à l'échelle : les coefficients deviennent difficiles à comparer et la convergence peut être lente.
+- Interpréter les probabilités sans vérifier `classes_`.
+- Garder le seuil 0,5 par défaut alors que le coût métier des erreurs est asymétrique.
+- Confondre coefficient élevé et causalité.
+- Oublier de fixer `max_iter` assez haut sur des données corrélées ou de grande dimension.
+
+<Callout type="warn">
+
+Une probabilité élevée n'est pas une certitude et un coefficient n'est pas une preuve causale. La régression logistique décrit une association apprise sur les données disponibles, dans les limites du jeu d'entraînement.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Concept | Rôle | Exemple |
+| --- | --- | --- |
+| Sigmoïde | Transformer un score réel en probabilité entre 0 et 1 | `expit(z)` |
+| Logit | Score linéaire interprété comme log odds | `log(p / (1 moins p))` |
+| `predict_proba` | Obtenir les probabilités par classe | `modele.predict_proba(X_test)` |
+| Log loss | Mesurer la qualité des probabilités prédites | `log_loss(y_test, p)` |
+| Paramètre `C` | Contrôler la régularisation | `LogisticRegression(C=0.1)` |
+| Odds ratio | Interpréter l'effet d'une variable | `np.exp(coef)` |
+
+Les points essentiels à retenir :
+
+- La régression logistique est un classifieur probabiliste linéaire.
+- La sigmoïde borne la sortie entre 0 et 1 et permet de raisonner en probabilités.
+- L'entropie croisée pénalise fortement les prédictions confiantes mais fausses.
+- Le seuil de décision se règle selon le contexte métier.
+- Les coefficients s'interprètent mieux après standardisation et via les odds ratios.
+
+À la fin de ce chapitre, vous savez construire un classifieur logistique propre, lire ses probabilités, contrôler sa régularisation et expliquer ses prédictions de base. Le chapitre suivant vous apprendra à évaluer correctement un classifieur avec des métriques adaptées.
+
+## Exercices d'application
+
+<Exercise
+  n="1"
+  title="Lire une probabilité et une décision"
+  level="Échauffement"
+>
+
+Entraînez une régression logistique sur `make_classification` avec 2 variables, `random_state=42` et un `StandardScaler` dans un pipeline. Affichez les probabilités des 5 premiers exemples de test, les classes prédites avec le seuil 0,5, puis les classes prédites avec un seuil de 0,3.
+
+</Exercise>
+
+<Solution>
+
+L'idée est de comparer `predict_proba` au seuil par défaut puis à un seuil plus bas. Abaisser le seuil augmente le nombre de prédictions positives.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+
+X, y = make_classification(n_samples=400, n_features=2, n_redundant=0,
+                           n_informative=2, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+
+proba = modele.predict_proba(X_test[:5])[:, 1]
+pred_05 = (proba >= 0.5).astype(int)
+pred_03 = (proba >= 0.3).astype(int)
+
+for i in range(5):
+    print(f"exemple {i} | proba={proba[i]:.3f} | seuil 0,5={pred_05[i]} | seuil 0,3={pred_03[i]}")
+```
+
+</Solution>
+
+<Exercise
+  n="2"
+  title="Comparer deux valeurs de C"
+  level="Application"
+>
+
+Sur le jeu `load_breast_cancer`, entraînez deux modèles de régression logistique standardisée avec `C=0.01` et `C=1.0` (même découpage train test). Comparez la norme des coefficients et le score de test.
+
+</Exercise>
+
+<Solution>
+
+On utilise le même pipeline et on ne change que `C`. La norme des coefficients montre la force de la régularisation.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+
+data = load_breast_cancer()
+X_train, X_test, y_train, y_test = train_test_split(
+    data.data, data.target, test_size=0.3, random_state=42, stratify=data.target)
+
+for C in [0.01, 1.0]:
+    modele = Pipeline([
+        ('scaler', StandardScaler()),
+        ('logreg', LogisticRegression(C=C, max_iter=3000, random_state=42))
+    ])
+    modele.fit(X_train, y_train)
+    coef = modele.named_steps['logreg'].coef_[0]
+    print(f"C={C:<4} | norme={np.linalg.norm(coef):.4f} | score test={modele.score(X_test, y_test):.4f}")
+```
+
+</Solution>
+
+<Exercise
+  n="3"
+  title="Interpréter un odds ratio"
+  level="Approfondissement"
+>
+
+Entraînez un modèle logistique standardisé sur `load_breast_cancer`. Récupérez les 5 variables avec les plus grands odds ratios et les 5 avec les plus petits. Expliquez en une phrase ce que signifie un odds ratio supérieur à 1 puis inférieur à 1.
+
+</Exercise>
+
+<Solution>
+
+On calcule `exp(coef)` après entraînement. Il faut rappeler que les variables sont standardisées, donc l'unité correspond à un écart type.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import pandas as pd
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+
+data = load_breast_cancer()
+X_train, X_test, y_train, y_test = train_test_split(
+    data.data, data.target, test_size=0.3, random_state=42, stratify=data.target)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=3000, random_state=42))
+])
+modele.fit(X_train, y_train)
+
+coef = modele.named_steps['logreg'].coef_[0]
+table = pd.DataFrame({
+    'variable': data.feature_names,
+    'odds_ratio': np.exp(coef)
+}).sort_values('odds_ratio')
+
+print("5 plus petits odds ratios (diminution de la cote) :")
+print(table.head(5).to_string(index=False, formatters={'odds_ratio': lambda v: f'{v:.4f}'}))
+print("5 plus grands odds ratios (augmentation de la cote) :")
+print(table.tail(5).to_string(index=False, formatters={'odds_ratio': lambda v: f'{v:.4f}'}))
+print("Interprétation : > 1 augmente la cote de la classe positive, entre 0 et 1 la diminue.")
+```
+
+</Solution>

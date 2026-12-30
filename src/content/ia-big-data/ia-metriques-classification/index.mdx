@@ -1,0 +1,814 @@
+# Métriques d'évaluation des modèles de classification
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous serez capable de :
+
+- Expliquer pourquoi l'exactitude seule peut être trompeuse sur des données déséquilibrées.
+- Construire et lire une matrice de confusion binaire et multiclasse.
+- Calculer précision, rappel, F1 score, spécificité et F bêta à la main puis avec scikit learn.
+- Ajuster le seuil de décision pour piloter le compromis précision rappel.
+- Interpréter les courbes ROC, Précision Rappel, AUC et Average Precision.
+- Choisir une métrique adaptée au coût métier des faux positifs et des faux négatifs.
+
+## Prérequis
+
+Ce chapitre s'appuie sur les notions de classification, de probabilités prédites et de régression logistique vues dans les modules Fondamentaux du Machine Learning, Séparation des données et validation croisée, et Régression logistique et classification probabiliste. Vous devez être à l'aise avec Python, NumPy, pandas, matplotlib et scikit learn.
+
+## Pourquoi l'exactitude ne suffit pas
+
+L'exactitude (accuracy) mesure la proportion de prédictions correctes. C'est une métrique intuitive, mais elle peut masquer un échec complet quand les classes sont déséquilibrées.
+
+Prenons un scénario de détection de fraude mobile money : sur 10 000 transactions, seulement 1 % sont frauduleuses (100 fraudes, 9 900 transactions légitimes). Un modèle paresseux qui prédit toujours « pas de fraude » obtient 99 % d'exactitude. Pourtant, il ne détecte aucune fraude. Pour le métier, il est inutile.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.dummy import DummyClassifier
+from sklearn.metrics import accuracy_score, confusion_matrix
+
+rng = np.random.default_rng(42)
+n = 10000
+# 1 % de fraudes
+y_true = np.array([0] * 9900 + [1] * 100)
+# Une feature fictive (le dummy ne l'utilise pas)
+X = rng.normal(size=(n, 1))
+
+dummy = DummyClassifier(strategy='most_frequent', random_state=42)
+dummy.fit(X, y_true)
+pred = dummy.predict(X)
+
+acc = accuracy_score(y_true, pred)
+cm = confusion_matrix(y_true, pred, labels=[0, 1])
+fraudes_attrapees = cm[1, 1]
+
+print(f"Exactitude du modèle paresseux : {acc:.4f}")
+print(f"Fraudes attrapées : {fraudes_attrapees} sur 100")
+print("Matrice de confusion [ [VN, FP], [FN, VP] ] :")
+print(cm)
+```
+
+Ce résultat illustre le problème : une métrique globale peut être excellente alors que la classe qui nous intéresse est totalement ignorée.
+
+Le choix de la métrique dépend du coût métier :
+
+- Le **faux négatif** (fraude manquée) coûte de l'argent et de la confiance.
+- Le **faux positif** (client légitime bloqué) coûte de l'expérience utilisateur et du support.
+
+Selon le contexte, on privilégiera le rappel, la précision, ou un compromis comme le F1 score.
+
+<Callout type="info">
+
+Avant de choisir une métrique, posez la question métier : quelle erreur est la plus grave ? Une fraude manquée ou un client bloqué ? Un malade non détecté ou une alerte inutile ? La réponse détermine l'indicateur à optimiser.
+
+</Callout>
+
+## La matrice de confusion
+
+### Structure et vocabulaire
+
+Pour une classification binaire, la matrice de confusion résume les quatre issues possibles. Avec scikit learn, `confusion_matrix(y_true, y_pred, labels=[0, 1])` retourne une matrice dans cet ordre :
+
+|  | Prédit négatif (0) | Prédit positif (1) |
+| --- | --- | --- |
+| Réel négatif (0) | Vrai Négatif (VN / TN) | Faux Positif (FP, erreur de type I) |
+| Réel positif (1) | Faux Négatif (FN, erreur de type II) | Vrai Positif (VP / TP) |
+
+Lecture ligne par ligne :
+
+- **VN (True Negative)** : cas négatif correctement identifié.
+- **FP (False Positive)** : fausse alerte, le modèle annonce positif alors que c'est négatif.
+- **FN (False Negative)** : cas positif manqué, le modèle annonce négatif alors que c'est positif.
+- **VP (True Positive)** : cas positif correctement détecté.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import confusion_matrix
+
+X, y = make_classification(n_samples=1200, n_features=10, n_informative=5,
+                           weights=[0.9, 0.1], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+pred = modele.predict(X_test)
+
+cm = confusion_matrix(y_test, pred, labels=[0, 1])
+vn, fp, fn, vp = cm.ravel()
+print("Matrice de confusion (labels=[0, 1]) :")
+print(cm)
+print(f"VN={vn}  FP={fp}  FN={fn}  VP={vp}")
+print("Ordre des classes du modèle :", modele.named_steps['logreg'].classes_)
+```
+
+<Callout type="warn">
+
+Vérifiez toujours l'ordre des classes avec `labels=[0, 1]` ou en lisant `model.classes_`. Une matrice lue dans le mauvais sens conduit à des décisions métier inversées.
+
+</Callout>
+
+### Visualiser la matrice
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import ConfusionMatrixDisplay
+
+X, y = make_classification(n_samples=1200, n_features=10, n_informative=5,
+                           weights=[0.9, 0.1], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ConfusionMatrixDisplay.from_predictions(
+    y_test, modele.predict(X_test),
+    display_labels=['Légitime (0)', 'Fraude (1)'],
+    cmap='Purples', ax=ax, colorbar=False)
+ax.set_title("Matrice de confusion du détecteur de fraude")
+plt.tight_layout()
+plt.show()
+```
+
+La visualisation rend immédiate la lecture des faux négatifs, qui sont souvent la case la plus critique dans les problèmes de détection.
+
+## Les métriques binaires essentielles
+
+### Définitions et formules
+
+À partir des quatre cases de la matrice, on calcule les métriques suivantes. Les formules sont données en notation compacte (les symboles sont dans un bloc de code pour éviter toute ambiguïté d'affichage) :
+
+```text
+Exactitude  = (VP + VN) / (VP + VN + FP + FN)
+Précision   = VP / (VP + FP)
+Rappel      = VP / (VP + FN)
+F1 score    = 2 * Précision * Rappel / (Précision + Rappel)
+Spécificité = VN / (VN + FP)
+```
+
+Interprétation métier :
+
+- **Exactitude** : proportion globale de bonnes réponses.
+- **Précision** (precision, valeur prédictive positive) : parmi les alertes déclenchées, combien étaient justes ? Une précision faible signifie beaucoup de faux positifs.
+- **Rappel** (recall, sensibilité, taux de vrais positifs) : parmi les vrais cas positifs, combien ont été détectés ? Un rappel faible signifie beaucoup de faux négatifs.
+- **F1 score** : moyenne harmonique de la précision et du rappel. Il est élevé seulement si les deux sont élevés.
+- **Spécificité** : parmi les vrais négatifs, combien ont été correctement laissés tranquilles.
+
+### Calcul à la main puis avec sklearn
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (accuracy_score, precision_score, recall_score,
+                             f1_score, confusion_matrix)
+
+X, y = make_classification(n_samples=1200, n_features=10, n_informative=5,
+                           weights=[0.9, 0.1], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+pred = modele.predict(X_test)
+
+vn, fp, fn, vp = confusion_matrix(y_test, pred, labels=[0, 1]).ravel()
+
+# Calcul manuel
+acc_m = (vp + vn) / (vp + vn + fp + fn)
+prec_m = vp / (vp + fp)
+rec_m = vp / (vp + fn)
+f1_m = 2 * prec_m * rec_m / (prec_m + rec_m)
+spec_m = vn / (vn + fp)
+
+# Calcul sklearn
+acc_s = accuracy_score(y_test, pred)
+prec_s = precision_score(y_test, pred)
+rec_s = recall_score(y_test, pred)
+f1_s = f1_score(y_test, pred)
+
+print(f"Exactitude  manuel={acc_m:.6f}  sklearn={acc_s:.6f}")
+print(f"Précision   manuel={prec_m:.6f}  sklearn={prec_s:.6f}")
+print(f"Rappel      manuel={rec_m:.6f}  sklearn={rec_s:.6f}")
+print(f"F1 score    manuel={f1_m:.6f}  sklearn={f1_s:.6f}")
+print(f"Spécificité manuel={spec_m:.6f}")
+print(f"Écart max   : {max(abs(acc_m-acc_s), abs(prec_m-prec_s), abs(rec_m-rec_s), abs(f1_m-f1_s)):.12f}")
+```
+
+Les valeurs manuelles et sklearn coïncident. Ce contrôle est un excellent réflexe pour valider votre lecture de la matrice.
+
+### Pourquoi la moyenne harmonique
+
+On pourrait être tenté de faire la moyenne arithmétique de la précision et du rappel. Le problème : elle masque les déséquilibres extrêmes.
+
+```python
+precision = 1.0
+rappel = 0.01
+moy_arith = (precision + rappel) / 2
+moy_harmo = 2 * precision * rappel / (precision + rappel)
+
+print(f"Précision = {precision:.2f}, Rappel = {rappel:.2f}")
+print(f"Moyenne arithmétique : {moy_arith:.3f} (trompeuse)")
+print(f"Moyenne harmonique   : {moy_harmo:.3f} (F1 réel)")
+```
+
+Un modèle qui ne détecte presque rien ne doit pas recevoir un score confortable. La moyenne harmonique pénalise fortement ce déséquilibre.
+
+### Le score F bêta
+
+Quand le rappel est plus important que la précision, on utilise `fbeta_score` avec `beta` supérieur à 1. Quand la précision domine, on prend `beta` inférieur à 1.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import fbeta_score, precision_score, recall_score
+
+X, y = make_classification(n_samples=1200, n_features=10, n_informative=5,
+                           weights=[0.9, 0.1], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+pred = modele.predict(X_test)
+
+print(f"Précision : {precision_score(y_test, pred):.4f}")
+print(f"Rappel    : {recall_score(y_test, pred):.4f}")
+print(f"F1 (beta=1)   : {fbeta_score(y_test, pred, beta=1):.4f}")
+print(f"F2 (rappel +) : {fbeta_score(y_test, pred, beta=2):.4f}")
+print(f"F0.5 (prec +) : {fbeta_score(y_test, pred, beta=0.5):.4f}")
+```
+
+Pour une détection de fraude ou de maladie, le F2 est souvent plus pertinent que le F1 car manquer un cas positif coûte cher.
+
+## Compromis précision rappel et seuil de décision
+
+### Faire varier le seuil
+
+Le seuil 0,5 n'est pas une loi. On peut le déplacer pour privilégier la détection (rappel) ou la fiabilité des alertes (précision).
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import pandas as pd
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import precision_score, recall_score, f1_score
+
+X, y = make_classification(n_samples=2000, n_features=12, n_informative=6,
+                           weights=[0.9, 0.1], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+proba = modele.predict_proba(X_test)[:, 1]
+
+lignes = []
+for seuil in [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]:
+    pred = (proba >= seuil).astype(int)
+    lignes.append({
+        'seuil': seuil,
+        'precision': round(precision_score(y_test, pred, zero_division=0), 3),
+        'rappel': round(recall_score(y_test, pred), 3),
+        'f1': round(f1_score(y_test, pred), 3),
+        'nb_alertes': int(pred.sum())
+    })
+print(pd.DataFrame(lignes).to_string(index=False))
+```
+
+On voit le compromis : baisser le seuil augmente le rappel et le nombre d'alertes, mais fait baisser la précision. Le bon seuil dépend du coût de chaque erreur.
+
+### Courbe précision rappel
+
+La fonction `precision_recall_curve` calcule les valeurs pour tous les seuils possibles. Attention à un piège classique : elle renvoie `len(thresholds) = len(precision) moins 1`. Il faut donc aligner correctement les tableaux.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import precision_recall_curve, f1_score
+
+X, y = make_classification(n_samples=2000, n_features=12, n_informative=6,
+                           weights=[0.9, 0.1], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+proba = modele.predict_proba(X_test)[:, 1]
+
+precision, rappel, seuils = precision_recall_curve(y_test, proba)
+# seuils a une valeur de moins que precision et rappel
+f1_par_seuil = 2 * precision[:-1] * rappel[:-1] / (precision[:-1] + rappel[:-1] + 1e-12)
+idx = np.argmax(f1_par_seuil)
+meilleur_seuil = seuils[idx]
+
+print(f"Nombre de seuils : {len(seuils)}")
+print(f"Longueur precision : {len(precision)} (une valeur de plus)")
+print(f"Meilleur seuil (F1 max) : {meilleur_seuil:.3f}")
+print(f"F1 au seuil 0,5        : {f1_score(y_test, (proba >= 0.5).astype(int)):.4f}")
+print(f"F1 au meilleur seuil   : {f1_par_seuil[idx]:.4f}")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(seuils, precision[:-1], color='#6439ff', label='Précision')
+ax.plot(seuils, rappel[:-1], color='#00ccdd', label='Rappel')
+ax.axvline(0.5, color='#888888', linestyle='--', linewidth=1, label='Seuil 0,5')
+ax.axvline(meilleur_seuil, color='#4f75ff', linestyle=':', linewidth=2, label='Seuil F1 max')
+ax.set_title("Précision et rappel selon le seuil de décision")
+ax.set_xlabel("Seuil")
+ax.set_ylabel("Score")
+ax.set_ylim(0, 1.05)
+ax.legend()
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+Le meilleur F1 n'est pas forcément au seuil 0,5. C'est un point crucial en production.
+
+## Courbe ROC et AUC
+
+### Principe
+
+La courbe ROC (Receiver Operating Characteristic) trace le taux de vrais positifs (rappel) en fonction du taux de faux positifs (`FPR = FP / (FP + VN)`) pour tous les seuils possibles.
+
+L'AUC ROC (aire sous la courbe ROC) résume cette courbe en un nombre entre 0 et 1.
+
+Repères utiles :
+
+- 0,5 : niveau aléatoire (diagonale).
+- 0,7 à 0,8 : discrimination correcte.
+- 0,8 à 0,9 : bonne discrimination.
+- au delà de 0,9 : excellente (à interpréter selon le domaine et le risque de fuite de données).
+
+### Interprétation probabiliste de l'AUC
+
+L'AUC peut se lire ainsi : probabilité qu'un positif choisi au hasard reçoive un score plus élevé qu'un négatif choisi au hasard. On peut le vérifier par simulation.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+
+X, y = make_classification(n_samples=1500, n_features=10, n_informative=5,
+                           weights=[0.85, 0.15], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+scores = modele.predict_proba(X_test)[:, 1]
+
+auc = roc_auc_score(y_test, scores)
+
+rng = np.random.default_rng(42)
+pos = scores[y_test == 1]
+neg = scores[y_test == 0]
+n_pairs = 20000
+p = pos[rng.integers(0, len(pos), n_pairs)]
+n_ = neg[rng.integers(0, len(neg), n_pairs)]
+auc_empirique = np.mean(p > n_) + 0.5 * np.mean(p == n_)
+
+print(f"AUC sklearn          : {auc:.6f}")
+print(f"AUC par paires (sim) : {auc_empirique:.6f}")
+print(f"Écart                : {abs(auc - auc_empirique):.6f}")
+```
+
+Les deux estimations sont très proches. Cette lecture intuitive aide beaucoup à expliquer l'AUC à un public non spécialiste.
+
+### Tracer la ROC de deux modèles
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.metrics import roc_curve, roc_auc_score
+
+X, y = make_classification(n_samples=1500, n_features=10, n_informative=5,
+                           weights=[0.85, 0.15], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+logreg = Pipeline([
+    ('scaler', StandardScaler()),
+    ('clf', LogisticRegression(max_iter=2000, random_state=42))
+])
+arbre = DecisionTreeClassifier(max_depth=None, random_state=42)  # volontairement non contraint
+
+logreg.fit(X_train, y_train)
+arbre.fit(X_train, y_train)
+
+p_log = logreg.predict_proba(X_test)[:, 1]
+p_tree = arbre.predict_proba(X_test)[:, 1]
+
+fpr_l, tpr_l, _ = roc_curve(y_test, p_log)
+fpr_t, tpr_t, _ = roc_curve(y_test, p_tree)
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(fpr_l, tpr_l, color='#6439ff', linewidth=2,
+        label=f'Logistique (AUC = {roc_auc_score(y_test, p_log):.3f})')
+ax.plot(fpr_t, tpr_t, color='#00ccdd', linewidth=2,
+        label=f'Arbre profond (AUC = {roc_auc_score(y_test, p_tree):.3f})')
+ax.plot([0, 1], [0, 1], color='#888888', linestyle='--', label='Aléatoire (0,5)')
+ax.set_title("Courbes ROC de deux modèles")
+ax.set_xlabel("Taux de faux positifs")
+ax.set_ylabel("Taux de vrais positifs (rappel)")
+ax.legend()
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+Un modèle peut avoir une bonne exactitude mais une ROC moins intéressante. Comparer les courbes permet de juger la capacité de classement sur tous les seuils.
+
+## Courbe Précision Rappel et Average Precision
+
+### Pourquoi la PR est précieuse en cas de déséquilibre
+
+Quand les négatifs sont ultra majoritaires, la ROC peut rester visuellement optimiste car le taux de faux positifs augmente lentement (le dénominateur contient beaucoup de vrais négatifs). La courbe Précision Rappel se concentre sur la classe positive, ce qui la rend souvent plus informative pour la fraude, la détection d'anomalies ou le diagnostic rare.
+
+L'Average Precision (AP) résume la courbe PR. Nuance importante : `average_precision_score` calcule une moyenne pondérée de la précision à chaque niveau de rappel atteint (approximation par paliers), ce n'est pas exactement l'aire trapézoïdale brute `auc(recall, precision)`. Les deux valeurs sont proches mais pas identiques.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (precision_recall_curve, average_precision_score,
+                             auc, roc_auc_score)
+
+X, y = make_classification(n_samples=3000, n_features=12, n_informative=6,
+                           weights=[0.97, 0.03], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('logreg', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+proba = modele.predict_proba(X_test)[:, 1]
+
+precision, rappel, _ = precision_recall_curve(y_test, proba)
+ap = average_precision_score(y_test, proba)
+auc_pr_trapeze = auc(rappel, precision)
+auc_roc = roc_auc_score(y_test, proba)
+baseline = y_test.mean()
+
+print(f"AUC ROC              : {auc_roc:.4f}")
+print(f"Average Precision    : {ap:.4f} (pondérée)")
+print(f"Aire PR (trapèze)    : {auc_pr_trapeze:.4f}")
+print(f"Baseline précision   : {baseline:.4f} (prévalence classe 1)")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(rappel, precision, color='#6439ff', linewidth=2,
+        label=f'PR (AP = {ap:.3f})')
+ax.axhline(baseline, color='#888888', linestyle='--', label=f'Baseline = {baseline:.3f}')
+ax.set_title("Courbe Précision Rappel sur données très déséquilibrées")
+ax.set_xlabel("Rappel")
+ax.set_ylabel("Précision")
+ax.set_xlim(0, 1.01)
+ax.set_ylim(0, 1.05)
+ax.legend()
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+Sur un problème à 3 % de positifs, une AP de 0,60 peut être très bonne alors que la ROC AUC semble aussi élevée. La courbe PR montre mieux la difficulté réelle.
+
+## Métriques multiclasse
+
+### Moyennes micro, macro et pondérée
+
+Quand il y a plus de deux classes, on doit agréger les métriques par classe. Les options principales de scikit learn :
+
+- `average=None` : renvoie un score par classe (aucune agrégation).
+- `average='macro'` : moyenne simple des scores par classe, chaque classe compte autant.
+- `average='weighted'` : moyenne pondérée par le support (nombre d'exemples réels par classe).
+- `average='micro'` : calcule les totaux globaux de VP, FP, FN puis la métrique.
+
+La moyenne macro est précieuse quand les petites classes comptent. La moyenne weighted reflète la distribution réelle. La moyenne micro suit la performance globale.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (classification_report, precision_recall_fscore_support,
+                             accuracy_score)
+
+iris = load_iris()
+X_train, X_test, y_train, y_test = train_test_split(
+    iris.data, iris.target, test_size=0.35, random_state=42, stratify=iris.target)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('clf', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+pred = modele.predict(X_test)
+
+prec, rec, f1, support = precision_recall_fscore_support(y_test, pred, average=None)
+print("Par classe (average=None) :")
+for i, nom in enumerate(iris.target_names):
+    print(f"  {nom:<12} prec={prec[i]:.3f} rec={rec[i]:.3f} f1={f1[i]:.3f} support={support[i]}")
+print()
+print("Moyennes :")
+for avg in ['macro', 'weighted', 'micro']:
+    p, r, f, _ = precision_recall_fscore_support(y_test, pred, average=avg)
+    print(f"  {avg:<8} prec={p:.3f} rec={r:.3f} f1={f:.3f}")
+print(f"  accuracy  {accuracy_score(y_test, pred):.3f}")
+```
+
+Note : en multiclasse, l'exactitude est égale à la précision/rappel/F1 micro.
+
+### Rapport complet et matrice normalisée
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_iris
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import classification_report, ConfusionMatrixDisplay
+
+iris = load_iris()
+X_train, X_test, y_train, y_test = train_test_split(
+    iris.data, iris.target, test_size=0.35, random_state=42, stratify=iris.target)
+
+modele = Pipeline([
+    ('scaler', StandardScaler()),
+    ('clf', LogisticRegression(max_iter=2000, random_state=42))
+])
+modele.fit(X_train, y_train)
+pred = modele.predict(X_test)
+
+print(classification_report(y_test, pred, target_names=iris.target_names, digits=3))
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ConfusionMatrixDisplay.from_predictions(
+    y_test, pred, display_labels=iris.target_names,
+    normalize='true', cmap='Purples', ax=ax, colorbar=False, values_format='.2f')
+ax.set_title("Matrice de confusion normalisée (Iris)")
+plt.tight_layout()
+plt.show()
+```
+
+La normalisation par ligne (`normalize='true'`) permet de lire directement le rappel de chaque classe, même si les supports sont différents.
+
+## Pièges classiques et bonnes pratiques
+
+Les erreurs les plus fréquentes en évaluation de classification :
+
+- Se contenter de l'exactitude sur un jeu déséquilibré.
+- Lire la matrice de confusion sans vérifier l'ordre des classes.
+- Comparer des modèles sur des seuils différents sans le dire.
+- Utiliser la ROC AUC seule quand la classe positive est rare.
+- Oublier que `precision_recall_curve` renvoie un tableau de seuils plus court d'une valeur.
+- Confondre `average='macro'` et `average='weighted'`.
+
+<Callout type="tip">
+
+Adoptez un réflexe systématique : matrice de confusion + métrique adaptée au métier + courbe PR ou ROC selon le déséquilibre. Ce trio donne une vision honnête de la performance.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Métrique | Question posée | Fonction sklearn |
+| --- | --- | --- |
+| Exactitude | Quelle part globale est correcte ? | `accuracy_score(y_true, y_pred)` |
+| Précision | Mes alertes sont elles fiables ? | `precision_score(y_true, y_pred)` |
+| Rappel | Ai je détecté les vrais positifs ? | `recall_score(y_true, y_pred)` |
+| F1 score | Compromis précision rappel | `f1_score(y_true, y_pred)` |
+| AUC ROC | Capacité de classement globale | `roc_auc_score(y_true, y_score)` |
+| Average Precision | Qualité PR sur classe positive | `average_precision_score(y_true, y_score)` |
+
+Les points essentiels à retenir :
+
+- L'exactitude peut mentir quand les classes sont déséquilibrées.
+- La matrice de confusion est la base de toute analyse sérieuse.
+- Le seuil de décision est un levier métier, pas une constante.
+- La courbe PR et l'AP sont souvent plus parlantes que la ROC sur les cas rares.
+- En multiclasse, choisissez consciemment entre macro, weighted et micro.
+
+À la fin de ce chapitre, vous savez évaluer un classifieur de façon rigoureuse et défendre un choix de métrique devant une équipe métier. Le chapitre suivant introduit un modèle très interprétable : l'arbre de décision.
+
+## Exercices d'application
+
+<Exercise
+  n="1"
+  title="Matrice de confusion à la main"
+  level="Échauffement"
+>
+
+Sur un petit jeu binaire simulé, entraînez une régression logistique, affichez la matrice de confusion puis recalculez à la main l'exactitude, la précision, le rappel et le F1 score. Vérifiez que vos valeurs correspondent à scikit learn.
+
+</Exercise>
+
+<Solution>
+
+L'objectif est de manipuler les quatre cases `VN, FP, FN, VP` et de vérifier les formules.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import confusion_matrix, accuracy_score, precision_score, recall_score, f1_score
+
+X, y = make_classification(n_samples=500, n_features=6, weights=[0.75, 0.25], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)
+modele = Pipeline([('scaler', StandardScaler()), ('clf', LogisticRegression(max_iter=2000, random_state=42))])
+modele.fit(X_train, y_train)
+pred = modele.predict(X_test)
+
+vn, fp, fn, vp = confusion_matrix(y_test, pred, labels=[0, 1]).ravel()
+acc = (vp + vn) / (vp + vn + fp + fn)
+prec = vp / (vp + fp)
+rec = vp / (vp + fn)
+f1 = 2 * prec * rec / (prec + rec)
+print(f"VN={vn} FP={fp} FN={fn} VP={vp}")
+print(f"manuel   acc={acc:.4f} prec={prec:.4f} rec={rec:.4f} f1={f1:.4f}")
+print(f"sklearn  acc={accuracy_score(y_test,pred):.4f} prec={precision_score(y_test,pred):.4f} rec={recall_score(y_test,pred):.4f} f1={f1_score(y_test,pred):.4f}")
+```
+
+</Solution>
+
+<Exercise
+  n="2"
+  title="Choisir un seuil selon le métier"
+  level="Application"
+>
+
+Sur un jeu déséquilibré (90 % / 10 %), faites varier le seuil de 0,1 à 0,9. Identifiez le seuil qui maximise le F1 score et un seuil qui donne un rappel supérieur à 0,80. Affichez les métriques correspondantes.
+
+</Exercise>
+
+<Solution>
+
+On calcule les métriques pour chaque seuil puis on filtre selon les contraintes métier.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import pandas as pd
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import precision_score, recall_score, f1_score
+
+X, y = make_classification(n_samples=2000, n_features=10, weights=[0.9, 0.1], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)
+modele = Pipeline([('scaler', StandardScaler()), ('clf', LogisticRegression(max_iter=2000, random_state=42))])
+modele.fit(X_train, y_train)
+proba = modele.predict_proba(X_test)[:, 1]
+
+rows = []
+for seuil in np.arange(0.1, 0.91, 0.1):
+    pred = (proba >= seuil).astype(int)
+    rows.append({'seuil': round(seuil,1),
+                 'precision': round(precision_score(y_test, pred, zero_division=0), 3),
+                 'rappel': round(recall_score(y_test, pred), 3),
+                 'f1': round(f1_score(y_test, pred), 3)})
+df = pd.DataFrame(rows)
+print(df.to_string(index=False))
+best_f1 = df.loc[df['f1'].idxmax()]
+print("Meilleur F1 :", best_f1.to_dict())
+candidats = df[df['rappel'] >= 0.80]
+if not candidats.empty:
+    print("Seuil avec rappel >= 0,80 :", candidats.iloc[0].to_dict())
+```
+
+</Solution>
+
+<Exercise
+  n="3"
+  title="Comparer ROC AUC et Average Precision"
+  level="Approfondissement"
+>
+
+Créez un jeu très déséquilibré (97 % / 3 %). Entraînez une régression logistique et un arbre de décision. Comparez leur AUC ROC et leur Average Precision. Expliquez pourquoi les deux métriques ne racontent pas la même histoire.
+
+</Exercise>
+
+<Solution>
+
+L'AUC ROC peut rester élevée grâce aux nombreux vrais négatifs, tandis que l'AP se concentre sur la qualité de détection des positifs rares.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.metrics import roc_auc_score, average_precision_score
+
+X, y = make_classification(n_samples=4000, n_features=12, weights=[0.97, 0.03], random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)
+
+modeles = {
+    'Logistique': Pipeline([('scaler', StandardScaler()), ('clf', LogisticRegression(max_iter=2000, random_state=42))]),
+    'Arbre': DecisionTreeClassifier(max_depth=5, random_state=42)
+}
+for nom, m in modeles.items():
+    m.fit(X_train, y_train)
+    proba = m.predict_proba(X_test)[:, 1]
+    print(f"{nom:<12} AUC ROC={roc_auc_score(y_test, proba):.4f}  AP={average_precision_score(y_test, proba):.4f}")
+print("Lecture : l'AP pénalise davantage les faux positifs quand les positifs sont rares.")
+```
+
+</Solution>

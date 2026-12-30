@@ -117,6 +117,53 @@ Avant de sérialiser une structure brute, réfléchissez au padding, à l'endian
 Toujours vérifier les retours de `fopen`, `fgets`, `fprintf` et `fclose`. Une erreur de stockage doit être signalée à l'utilisateur ; elle ne doit pas se transformer en succès apparent.
 </Callout>
 
+## Enregistrer des données sans perdre le contrôle
+
+Une `struct` regroupe des valeurs qui décrivent un même objet. Ses champs ont des noms, donc le code est plus lisible qu'un ensemble de paramètres positionnels :
+
+```c
+typedef struct {
+    unsigned int id;
+    char nom[64];
+    double solde_fcfa;
+} Compte;
+
+Compte compte = {1U, "Awa", 12500.0};
+printf("%s : %.0f FCFA\n", compte.nom, compte.solde_fcfa);
+```
+
+Les champs ne sont pas automatiquement validés : le programme doit s'assurer que le nom tient dans son tableau et que le solde respecte les règles métier. Copier une structure copie ses champs; copier un pointeur stocké dans une structure ne copie pas l'objet pointé.
+
+### Ouvrir, utiliser et fermer un fichier
+
+`fopen` renvoie un pointeur de fichier ou `NULL`. Le mode `"r"` ouvre en lecture, `"w"` crée ou tronque un fichier en écriture, et `"a"` ajoute à la fin. Choisir `"w"` pour lire est un contre-exemple : l'intention et le mode ne correspondent pas, et le fichier peut même être vidé.
+
+```c
+FILE *fichier = fopen("comptes.txt", "r");
+if (fichier == NULL) {
+    perror("comptes.txt");
+    return 1;
+}
+
+char ligne[128];
+while (fgets(ligne, sizeof ligne, fichier) != NULL) {
+    fputs(ligne, stdout);
+}
+
+if (ferror(fichier)) {
+    fputs("Erreur pendant la lecture.\n", stderr);
+}
+fclose(fichier);
+```
+
+La boucle s'arrête normalement à la fin du fichier, mais `ferror` permet de distinguer la fin normale d'une erreur de lecture. `fclose` doit être appelé même après l'usage; il peut aussi signaler un problème d'écriture.
+
+### Choisir un format et le documenter
+
+Un format texte délimité est facile à examiner, mais chaque champ peut contenir le séparateur. Un format binaire brut de structure est compact, mais dépend souvent de l'architecture, de l'alignement et de la version du programme. Pour un petit projet de cours, documentez clairement le format et vérifiez chaque conversion lors de la lecture.
+
+Ne supposez jamais qu'une ligne est complète parce que le premier `fgets` a réussi : si elle dépasse la capacité du tampon, le reste demeure dans le flux. Détectez ce cas ou choisissez une taille maximale clairement définie.
+
 ## Erreurs fréquentes
 
 **Utiliser `while (!feof(fichier))`**
@@ -141,9 +188,7 @@ Centralisez la déclaration dans un en-tête inclus par l'implémentation et les
 Définissez une structure de contact avec identifiant, nom et adresse. Écrivez une fonction qui affiche un contact via un pointeur constant et gère un pointeur nul.
 </Exercise>
 
-<Solution>
-Déclarez `void contact_afficher(const Contact *contact)`. Vérifiez `contact != NULL`, puis affichez chaque membre avec des spécificateurs correspondant à leurs types.
-</Solution>
+
 
 <Exercise n="7.2" title="Sauvegarder des enregistrements texte">
 Écrivez une fonction qui sauvegarde une liste de contacts, vérifie chaque opération et ferme le fichier même si une écriture échoue.

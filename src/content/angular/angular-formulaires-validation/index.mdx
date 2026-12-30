@@ -127,6 +127,42 @@ Présentez les erreurs après interaction ou à la soumission, avec un texte qui
 Ne masquez pas tous les messages tant que le formulaire est invalide. Un utilisateur doit pouvoir identifier le champ concerné, comprendre l'erreur et savoir comment la corriger.
 </Callout>
 
+## Distinguer saisie, validation et décision métier
+
+Un formulaire réactif représente les champs et leurs états dans TypeScript. `FormControl` suit une valeur et sa validité; `FormGroup` rassemble des contrôles liés. Le template affiche ce modèle, mais le serveur doit refaire les validations : un client peut envoyer une requête sans passer par le formulaire.
+
+Un champ est souvent invalide dès son affichage initial. Montrer immédiatement un message rouge n'aide pas l'utilisateur; attendez qu'il ait été touché (`touched`) ou que le formulaire ait été soumis. Le message doit identifier le champ et dire comment corriger la saisie.
+
+```typescript
+readonly formulaire = new FormGroup({
+  titre: new FormControl("", {
+    nonNullable: true,
+    validators: [Validators.required, Validators.maxLength(120)],
+  }),
+});
+```
+
+`required` refuse une valeur vide et `maxLength(120)` limite le texte. Ces règles expriment une contrainte locale; elles ne prouvent pas que le titre est unique dans une base de données.
+
+### Contre-exemple : valider uniquement dans le navigateur
+
+Masquer le bouton tant que le formulaire n'est pas valide améliore l'expérience, mais ce n'est pas une protection de sécurité. Un utilisateur peut désactiver JavaScript ou construire lui-même une requête HTTP. Le serveur doit valider le type, la longueur, les règles métier et les droits avant toute écriture.
+
+Ne confondez pas validation et échappement : valider un titre limite son contenu métier; échapper ce titre à l'affichage empêche qu'il soit interprété comme du HTML. Ces protections répondent à des risques différents.
+
+### Dérouler la soumission
+
+Une soumission robuste suit un ordre prévisible :
+
+1. Empêcher l'envoi natif si le formulaire est invalide.
+2. Afficher les erreurs associées aux champs et placer le focus où c'est utile.
+3. Envoyer un modèle typé au service.
+4. Afficher un état de chargement pendant l'opération.
+5. Présenter un succès ou une erreur exploitable.
+6. Réinitialiser le formulaire seulement après le succès confirmé.
+
+Réinitialiser avant la réponse du serveur est un contre-exemple : si l'envoi échoue, l'utilisateur perd sa saisie sans avoir enregistré ses données.
+
 ## Erreurs fréquentes
 
 **Utiliser les formulaires réactifs sans importer le module**

@@ -72,15 +72,16 @@ Les éléments `div` et `span` sont des éléments génériques sans significati
 HTML propose six niveaux de titres, de `h1` (le plus important) à `h6` (le moins important). Une page doit avoir exactement un `h1` qui décrit le sujet principal du document. Les titres suivants structurent le contenu de manière hiérarchique : `h2` pour les sections principales, `h3` pour les sous-sections, et ainsi de suite.
 
 ```html
-<h1>Mon parcours professionnel</h1>
-<h2>Expérience</h2>
-<h3>Développeur web</h3>
-<p>Description du poste...</p>
-<h3>Designer UI</h3>
-<p>Description du poste...</p>
+<h1>Younouss Watt</h1>
 <h2>Formation</h2>
-<h3>Master informatique</h3>
-<p>Détails de la formation...</p>
+<h3>Étudiant ingénieur en IA et Big Data</h3>
+<p>ESMT Dakar, Sénégal</p>
+<h2>Projets</h2>
+<h3>Portfolio et CV en ligne</h3>
+<p>Projets web et analyses de données réalisés à Dakar.</p>
+<h2>Compétences</h2>
+<h3>Développement web et Python</h3>
+<p>HTML, CSS, JavaScript et analyse de données.</p>
 ```
 
 Cette hiérarchie permet aux utilisateurs de lecteurs d'écran de naviguer rapidement dans le document en sautant d'un titre à l'autre. Elle aide également les moteurs de recherche à comprendre la structure du contenu.
@@ -163,7 +164,7 @@ L'élément `img` insère une image dans le document. Les attributs essentiels s
 - `width` / `height` : dimensions en pixels (optionnel, recommandé pour le CLS).
 
 ```html
-<img src="photo.jpg" alt="Portrait de Yunus, enseignant en développement web" width="300" height="400">
+<img src="photo.jpg" alt="Portrait de Younouss Watt, étudiant ingénieur à l'ESMT de Dakar" width="300" height="400">
 ```
 
 L'attribut `alt` est crucial pour l'accessibilité. Si l'image est informative (contient du texte, illustre un concept), le texte alternatif doit décrire son contenu visuel. Si l'image est purement décorative (ornement, icône répétitive), l'attribut `alt` doit être vide (`alt=""`) pour que les lecteurs d'écran l'ignorent.
@@ -748,105 +749,7 @@ Créez un CV HTML complet et valide qui inclut :
 Le CV doit être servie localement et accessible via un serveur HTTP.
 </Exercise>
 
-<Solution>
-Le CV complet intègre tous les éléments des exercices précédents dans un document cohérent. Voici la structure complète :
 
-```html
-<!doctype html>
-<html lang="fr">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>CV - Jean Dupont</title>
-    <link rel="stylesheet" href="css/style.css">
-  </head>
-  <body>
-    <header>
-      <img src="images/photo.jpg" alt="Portrait de Jean Dupont" width="150" height="150">
-      <h1>Jean Dupont</h1>
-      <p>Développeur web full-stack</p>
-      <nav>
-        <a href="#experience">Expérience</a>
-        <a href="#formation">Formation</a>
-        <a href="#competences">Compétences</a>
-        <a href="#projets">Projets</a>
-      </nav>
-    </header>
-    <main>
-      <section id="experience">
-        <h2>Expérience</h2>
-        <article>
-          <h3>Développeur senior</h3>
-          <p><em>2020 - Présent | TechCorp</em></p>
-          <p>Développement d'applications <strong>React</strong> et <em>Node.js</em>, architecture microservices.</p>
-        </article>
-        <article>
-          <h3>Développeur frontend</h3>
-          <p><em>2017 - 2020 | StartupXYZ</em></p>
-          <p>Création d'interfaces utilisateur avec Vue.js et TypeScript.</p>
-        </article>
-      </section>
-      <section id="formation">
-        <h2>Formation</h2>
-        <article>
-          <h3>Master informatique</h3>
-          <p><em>2015 - 2017 | Université Paris</em></p>
-          <p>Spécialisation développement web et systèmes distribués.</p>
-        </article>
-      </section>
-      <section id="competences">
-        <h2>Compétences</h2>
-        <h3>Langages</h3>
-        <ol>
-          <li>JavaScript (expert)</li>
-          <li>TypeScript (avancé)</li>
-          <li>Python (intermédiaire)</li>
-        </ol>
-        <h3>Frameworks</h3>
-        <ul>
-          <li>React, Next.js</li>
-          <li>Vue.js, Nuxt.js</li>
-          <li>Node.js, Express</li>
-        </ul>
-      </section>
-      <section id="projets">
-        <h2>Projets</h2>
-        <table>
-          <caption>Principaux projets réalisés</caption>
-          <thead>
-            <tr>
-              <th scope="col">Nom</th>
-              <th scope="col">Technologie</th>
-              <th scope="col">Année</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>E-commerce platform</td>
-              <td>React, Node.js</td>
-              <td>2024</td>
-            </tr>
-            <tr>
-              <td>Task manager app</td>
-              <td>Vue.js, Firebase</td>
-              <td>2023</td>
-            </tr>
-          </tbody>
-        </table>
-      </section>
-    </main>
-    <footer>
-      <p>
-        <a href="mailto:jean.dupont@email.com">jean.dupont@email.com</a> |
-        <a href="https://linkedin.com/in/jeandupont" target="_blank" rel="noopener noreferrer">LinkedIn</a>
-      </p>
-    </footer>
-  </body>
-</html>
-```
-
-Validez avec https://validator.w3.org/ pour vérifier l'absence d'erreurs.
-</Solution>
 
 ## Livrable
 
@@ -889,3 +792,9 @@ Créez un CV HTML structuré et sémantique. Le CV doit inclure :
 - [W3C HTML5 Specification](https://html.spec.whatwg.org/) : Spécification officielle du HTML5, pour une compréhension approfondie du langage.
 - [WebAIM - WCAG Checklist](https://webaim.org/standards/wcag/checklist) : Liste de contrôle pour vérifier la conformité aux règles d'accessibilité WCAG.
 - [HTML5 Doctor](http://html5doctor.com/) : Articles et ressources sur les nouvelles fonctionnalités HTML5 et leur utilisation correcte.
+
+## Verifier les fichiers HTML sous Windows
+
+Dans VS Code, choisissez **Fichier > Ouvrir le dossier**, puis creez `index.html` depuis l'Explorateur de fichiers. Verifiez que l'extension est bien `.html` et que Windows n'a pas ajoute `.txt`. Enregistrez avec `Ctrl+S`, puis rechargez la page dans Chrome ou Edge avec `Ctrl+R`.
+
+Pour inspecter la structure, ouvrez les outils developpeur avec `F12`, selectionnez **Elements**, puis cliquez sur l'icene de selection d'element. Les modifications faites dans le navigateur sont temporaires : reportez-les dans le fichier et enregistrez-les dans VS Code.

@@ -1,0 +1,559 @@
+# Ingénierie des caractéristiques et sélection de variables
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous serez capable de :
+
+* Expliquer le rôle de l'ingénierie des caractéristiques dans la performance d'un modèle.
+* Créer des variables numériques pertinentes (ratios, produits, discrétisation, interactions polynomiales).
+* Extraire des informations utiles à partir de dates (composantes calendaires et encodage cyclique).
+* Gérer les variables catégorielles à forte cardinalité de façon robuste.
+* Appliquer les trois familles de sélection de variables (filtres, wrappers, méthodes intrinsèques).
+* Évaluer l'importance des variables avec `permutation_importance` et interpréter les résultats avec prudence.
+
+## Prérequis
+
+Ce chapitre s'appuie sur « Prétraitement des données : normalisation et encodage » et « Prise en main de scikit et cycle de vie d'un modèle ». Vous devez maîtriser les `Pipeline`, `ColumnTransformer`, les encodeurs et les scalers, ainsi que les bases de pandas et NumPy.
+
+## Pourquoi l'ingénierie des caractéristiques est décisive
+
+### Définition
+
+L'ingénierie des caractéristiques (feature engineering) consiste à transformer des données brutes en variables qui exposent clairement le signal prédictif au modèle. Un bon algorithme sur des variables pauvres donnera un résultat médiocre. Un algorithme simple sur des variables bien construites peut surpasser un modèle complexe mal alimenté.
+
+Une formule souvent citée de Pedro Domingos résume cette idée : « la qualité des données et les variables déterminent la limite supérieure de performance ; les algorithmes ne font que se rapprocher de cette limite ».
+
+### Démonstration : une variable bien construite change tout
+
+Imaginons un problème où la cible dépend du produit de deux variables. Un modèle linéaire qui ne voit que `x1` et `x2` séparément échoue. Le même modèle réussit dès qu'on lui fournit `x1 * x2`.
+
+```python
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import r2_score
+
+rng = np.random.default_rng(42)
+n = 600
+x1 = rng.uniform(0, 10, size=n)
+x2 = rng.uniform(0, 10, size=n)
+# La cible dépend du produit
+y = 3 * x1 * x2 + rng.normal(0, 5, size=n)
+
+X_brut = np.column_stack([x1, x2])
+X_riche = np.column_stack([x1, x2, x1 * x2])
+
+Xb_train, Xb_test, y_train, y_test = train_test_split(X_brut, y, test_size=0.2, random_state=42)
+Xr_train, Xr_test, _, _ = train_test_split(X_riche, y, test_size=0.2, random_state=42)
+
+m_brut = LinearRegression().fit(Xb_train, y_train)
+m_riche = LinearRegression().fit(Xr_train, y_train)
+
+print(f"R2 avec variables brutes (x1, x2)      : {r2_score(y_test, m_brut.predict(Xb_test)):.3f}")
+print(f"R2 avec variable ajoutée (x1 * x2)     : {r2_score(y_test, m_riche.predict(Xr_test)):.3f}")
+```
+
+L'ajout d'une seule variable pertinente fait passer le modèle d'un échec à une quasi perfection. C'est la puissance du feature engineering.
+
+## Techniques sur les variables numériques
+
+### Ratios, produits et indicateurs métier
+
+Les ratios capturent des relations métier que les valeurs brutes ne rendent pas visibles.
+
+Exemples fréquents :
+
+* revenu par personne du foyer ;
+* ratio dette sur revenu ;
+* prix au mètre carré ;
+* ancienneté en mois depuis la date d'ouverture.
+
+```python
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(42)
+df = pd.DataFrame({
+    "revenu_mensuel": rng.integers(80000, 600000, size=5),
+    "nb_personnes": rng.integers(1, 8, size=5),
+    "dette_totale": rng.integers(0, 2000000, size=5),
+    "surface_m2": rng.integers(20, 120, size=5),
+    "loyer": rng.integers(30000, 250000, size=5)
+})
+
+df["revenu_par_personne"] = (df["revenu_mensuel"] / df["nb_personnes"]).round(0)
+df["ratio_dette_revenu"] = (df["dette_totale"] / (df["revenu_mensuel"] + 1)).round(2)
+df["loyer_m2"] = (df["loyer"] / df["surface_m2"]).round(0)
+
+print(df[["revenu_par_personne", "ratio_dette_revenu", "loyer_m2"]].to_string(index=False))
+```
+
+### Binning et discrétisation
+
+Discrétiser une variable continue consiste à la découper en intervalles. Cela peut aider un modèle linéaire à capturer des effets de seuil.
+
+`KBinsDiscretizer` propose plusieurs stratégies :
+
+* `uniform` : intervalles de largeur égale ;
+* `quantile` : même nombre d'observations par intervalle ;
+* `kmeans` : intervalles trouvés par regroupement.
+
+```python
+import numpy as np
+from sklearn.preprocessing import KBinsDiscretizer
+
+rng = np.random.default_rng(42)
+age = rng.integers(18, 70, size=(200, 1)).astype(float)
+
+for strategie in ["uniform", "quantile", "kmeans"]:
+    kb = KBinsDiscretizer(n_bins=4, encode="ordinal", strategy=strategie)
+    b = kb.fit_transform(age).ravel().astype(int)
+    comptes = np.bincount(b)
+    print(f"{strategie:8s} tailles des bacs : {comptes.tolist()}")
+```
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import KBinsDiscretizer
+
+rng = np.random.default_rng(42)
+x = rng.normal(loc=35, scale=10, size=(500, 1))
+
+strategies = ["uniform", "quantile", "kmeans"]
+fig, axes = plt.subplots(1, 3, figsize=(9, 4.5), sharey=True)
+for ax, strat in zip(axes, strategies):
+    kb = KBinsDiscretizer(n_bins=5, encode="ordinal", strategy=strat)
+    b = kb.fit_transform(x).ravel().astype(int)
+    ax.hist(b, bins=np.arange(-0.5, 5.5, 1), color="#4f75ff", edgecolor="white")
+    ax.set_title(f"Stratégie {strat}")
+    ax.set_xlabel("Bac")
+axes[0].set_ylabel("Nombre d'observations")
+plt.tight_layout()
+plt.show()
+```
+
+La stratégie `quantile` produit des bacs de tailles similaires, ce qui est souvent plus stable. La stratégie `uniform` peut créer des bacs presque vides si la distribution est concentrée.
+
+### Interactions polynomiales
+
+`PolynomialFeatures` génère les puissances et les produits des variables. Pour `n` variables et un degré 2 (sans biais), on obtient `n * (n + 3) / 2` colonnes. L'explosion combinatoire est rapide : cette richesse augmente le risque de surapprentissage, ce qui motive la régularisation (voir le module « Surapprentissage, biais, variance et régularisation »).
+
+```python
+import numpy as np
+from sklearn.preprocessing import PolynomialFeatures
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(5, 3))  # 3 variables
+
+poly = PolynomialFeatures(degree=2, include_bias=False)
+Xp = poly.fit_transform(X)
+
+n = X.shape[1]
+attendu = int(n * (n + 3) / 2)
+print("Forme avant :", X.shape)
+print("Forme après :", Xp.shape)
+print("Nombre attendu pour degré 2 :", attendu)
+print("Noms des colonnes :", poly.get_feature_names_out(["a", "b", "c"]).tolist())
+```
+
+### Indicateur de valeur manquante
+
+Parfois, le fait qu'une valeur soit manquante est lui-même informatif (un client qui ne renseigne pas son revenu). `SimpleImputer` peut ajouter un indicateur binaire.
+
+```python
+import numpy as np
+from sklearn.impute import SimpleImputer
+
+X = np.array([[100.0], [np.nan], [200.0], [np.nan], [150.0]])
+imp = SimpleImputer(strategy="median", add_indicator=True)
+Xt = imp.fit_transform(X)
+
+print("Colonne 1 = valeur imputée, Colonne 2 = indicateur manquant")
+print(np.round(Xt, 1))
+```
+
+## Techniques sur les dates et heures
+
+Les dates brutes ne sont pas directement exploitables par un modèle. On en extrait des composantes porteuses de sens.
+
+```python
+import pandas as pd
+
+dates = pd.to_datetime(pd.Series([
+    "2025-01-06 08:30:00",
+    "2025-07-15 23:10:00",
+    "2025-12-25 14:00:00",
+    "2026-03-01 00:45:00"
+]))
+
+df = pd.DataFrame({"horodatage": dates})
+df["annee"] = df["horodatage"].dt.year
+df["mois"] = df["horodatage"].dt.month
+df["jour_semaine"] = df["horodatage"].dt.dayofweek  # 0 = lundi
+df["jour_mois"] = df["horodatage"].dt.day
+df["trimestre"] = df["horodatage"].dt.quarter
+df["est_weekend"] = (df["jour_semaine"] >= 5).astype(int)
+df["heure"] = df["horodatage"].dt.hour
+
+print(df[["mois", "jour_semaine", "trimestre", "est_weekend", "heure"]].to_string(index=False))
+```
+
+### Encodage cyclique sinus cosinus
+
+Une heure vaut de 0 à 23. Numériquement, 23 et 0 sont très éloignés alors qu'ils sont voisins dans la réalité. L'encodage cyclique projette la valeur sur un cercle à l'aide de sinus et cosinus :
+
+* `sin(2 * pi * x / periode)`
+* `cos(2 * pi * x / periode)`
+
+Ainsi, 23 h et 0 h deviennent proches dans cet espace à deux dimensions.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+
+heures = np.arange(0, 24)
+sin_h = np.sin(2 * np.pi * heures / 24)
+cos_h = np.cos(2 * np.pi * heures / 24)
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.scatter(cos_h, sin_h, c=heures, cmap="viridis", s=60)
+for h in [0, 6, 12, 18, 23]:
+    ax.annotate(f"{h}h", (cos_h[h], sin_h[h]), textcoords="offset points", xytext=(5, 5))
+ax.set_title("Encodage cyclique des heures sur le cercle unité")
+ax.set_xlabel("cos(2*pi*heure/24)")
+ax.set_ylabel("sin(2*pi*heure/24)")
+ax.set_aspect("equal")
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+On lit sur la figure que 23 h est juste à côté de 0 h, ce qui reflète la réalité. Le même encodage s'applique aux mois (période 12) et aux jours de la semaine (période 7).
+
+```python
+import numpy as np
+import pandas as pd
+
+df = pd.DataFrame({"mois": [1, 6, 12], "heure": [0, 12, 23]})
+df["mois_sin"] = np.sin(2 * np.pi * df["mois"] / 12)
+df["mois_cos"] = np.cos(2 * np.pi * df["mois"] / 12)
+df["heure_sin"] = np.sin(2 * np.pi * df["heure"] / 24)
+df["heure_cos"] = np.cos(2 * np.pi * df["heure"] / 24)
+print(df.round(3).to_string(index=False))
+```
+
+## Encodages avancés pour la forte cardinalité
+
+Quand une variable catégorielle contient des centaines de modalités (villes, codes produits), le one hot classique explose en nombre de colonnes. Deux stratégies utiles :
+
+* **Regrouper les modalités rares** : `OneHotEncoder` peut rassembler les catégories peu fréquentes dans une catégorie « infrequent ».
+* **Encodage par cible (target encoding)** : remplacer une catégorie par la moyenne de la cible pour cette catégorie. Attention : cette technique fuit la cible si elle est calculée naïvement. On doit l'estimer par validation croisée ou avec un lissage.
+
+```python
+import numpy as np
+import pandas as pd
+from sklearn.preprocessing import OneHotEncoder
+
+rng = np.random.default_rng(42)
+villes = rng.choice(
+    ["Dakar", "Abidjan", "Lomé", "Cotonou", "Bamako", "Niamey", "Ouaga", "Conakry"],
+    size=200,
+    p=[0.35, 0.25, 0.15, 0.08, 0.06, 0.05, 0.04, 0.02]
+)
+X = pd.DataFrame({"ville": villes})
+
+enc = OneHotEncoder(
+    handle_unknown="infrequent_if_exist",
+    min_frequency=10,
+    sparse_output=False
+)
+Xt = enc.fit_transform(X)
+noms = enc.get_feature_names_out(["ville"])
+print("Nombre de colonnes :", len(noms))
+print("Colonnes :", list(noms))
+```
+
+Les villes rares sont regroupées dans une colonne `ville_infrequent_sklearn`. Cela limite la dimension tout en conservant l'information des catégories fréquentes.
+
+## Sélection de variables
+
+### Pourquoi sélectionner
+
+Réduire le nombre de variables apporte plusieurs bénéfices : moins de bruit, modèle plus rapide, moins de risque de surapprentissage, meilleure interprétabilité, coût de collecte réduit en production. En grande dimension, c'est aussi un remède à la malédiction de la dimension.
+
+On distingue trois grandes familles.
+
+### Filtres : statistiques indépendantes du modèle
+
+Les filtres notent chaque variable avec un test statistique, sans entraîner de modèle prédictif.
+
+* **VarianceThreshold** : supprime les colonnes quasi constantes.
+* **SelectKBest** avec `f_classif` (ANOVA, capture des relations linéaires) ou `mutual_info_classif` (information mutuelle, capture aussi des relations non linéaires).
+* Corrélation de Pearson avec la cible (en valeur absolue, car une corrélation négative forte est aussi informative).
+
+```python
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.feature_selection import SelectKBest, f_classif, mutual_info_classif, VarianceThreshold
+
+X, y = make_classification(
+    n_samples=500, n_features=10, n_informative=3,
+    n_redundant=0, n_repeated=0, random_state=42
+)
+# Ajout d'une colonne quasi constante
+X = np.hstack([X, np.full((X.shape[0], 1), 0.01)])
+
+vt = VarianceThreshold(threshold=0.01)
+X_vt = vt.fit_transform(X)
+print("Après VarianceThreshold :", X_vt.shape)
+
+skb = SelectKBest(score_func=f_classif, k=4)
+skb.fit(X, y)
+print("Indices retenus par f_classif :", np.where(skb.get_support())[0].tolist())
+```
+
+```python
+import numpy as np
+from sklearn.feature_selection import mutual_info_regression
+
+rng = np.random.default_rng(42)
+n = 800
+x = rng.uniform(-3, 3, size=n)
+# Relation non linéaire (quadratique) : corrélation linéaire proche de 0
+y = x ** 2 + rng.normal(0, 0.3, size=n)
+
+corr = np.corrcoef(x, y)[0, 1]
+mi = mutual_info_regression(x.reshape(-1, 1), y, random_state=42)[0]
+print(f"Corrélation de Pearson (linéaire) : {corr:.3f}")
+print(f"Information mutuelle              : {mi:.3f}")
+```
+
+La corrélation de Pearson est proche de 0 alors que la relation est forte. L'information mutuelle la détecte. D'où l'intérêt de `mutual_info_*` pour les relations non linéaires.
+
+<Callout type="warn">
+
+`VarianceThreshold` supprime les colonnes quasi constantes, ce qui est généralement utile. Mais attention : une variable binaire rare (1 % de 1) peut être très discriminante (par exemple un indicateur de fraude). Ne supprimez pas aveuglément les variables rares sans réfléchir au métier.
+
+</Callout>
+
+### Wrappers : on teste des sous ensembles avec un modèle
+
+Les méthodes enveloppes évaluent des sous ensembles de variables en entraînant réellement un modèle.
+
+* **RFE** (Recursive Feature Elimination) : retire les variables les moins utiles, de façon récursive.
+* **RFECV** : choisit le nombre optimal de variables par validation croisée.
+
+```python
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.feature_selection import RFE, RFECV
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold
+
+X, y = make_classification(
+    n_samples=400, n_features=12, n_informative=4,
+    n_redundant=2, random_state=42
+)
+
+est = LogisticRegression(max_iter=2000)
+rfe = RFE(estimator=est, n_features_to_select=5)
+rfe.fit(X, y)
+print("Variables retenues par RFE :", np.where(rfe.support_)[0].tolist())
+
+cv = StratifiedKFold(n_splits=3, shuffle=True, random_state=42)
+rfecv = RFECV(estimator=LogisticRegression(max_iter=2000), cv=cv, scoring="accuracy")
+rfecv.fit(X, y)
+print("Nombre optimal (RFECV)     :", rfecv.n_features_)
+```
+
+### Méthodes intrinsèques : le modèle sélectionne lui-même
+
+Certains modèles attribuent naturellement une importance aux variables.
+
+* **Lasso** (pénalité L1) met certains coefficients exactement à zéro : sélection intégrée.
+* **Importances des arbres** (`feature_importances_`) mesurent la contribution de chaque variable aux coupures.
+* **SelectFromModel** automatise le seuil de sélection à partir d'un modèle.
+
+```python
+import numpy as np
+from sklearn.datasets import make_regression
+from sklearn.linear_model import Lasso
+from sklearn.feature_selection import SelectFromModel
+
+X, y = make_regression(n_samples=300, n_features=10, n_informative=3, noise=5.0, random_state=42)
+
+lasso = Lasso(alpha=0.1, max_iter=5000).fit(X, y)
+print("Coefficients Lasso :", np.round(lasso.coef_, 2))
+print("Nb de coefficients non nuls :", int(np.sum(lasso.coef_ != 0)))
+
+sfm = SelectFromModel(Lasso(alpha=0.1, max_iter=5000))
+sfm.fit(X, y)
+print("Colonnes retenues par SelectFromModel :", np.where(sfm.get_support())[0].tolist())
+```
+
+### Importance par permutation
+
+L'importance par permutation mesure la baisse de performance quand on mélange aléatoirement une colonne. Elle est plus fiable que `feature_importances_` quand les variables sont corrélées, car elle se mesure sur un jeu de test.
+
+```python
+import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.inspection import permutation_importance
+
+X, y = load_breast_cancer(return_X_y=True)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+
+rf = RandomForestClassifier(n_estimators=100, random_state=42)
+rf.fit(X_train, y_train)
+
+res = permutation_importance(rf, X_test, y_test, n_repeats=5, random_state=42)
+ordre = np.argsort(res.importances_mean)[::-1][:5]
+print("Top 5 variables par importance de permutation :")
+for i in ordre:
+    print(f"  variable {i:2d} : importance moyenne = {res.importances_mean[i]:.4f}")
+```
+
+<Callout type="info">
+
+Comparez toujours plusieurs méthodes de sélection. Un filtre univarié, une méthode embarquée et une permutation ne donneront pas exactement le même classement. Les variables retenues en commun sont les plus robustes.
+
+</Callout>
+
+## Pièges classiques et bonnes pratiques
+
+* **Créer des variables à partir du test** : tout calcul (fréquence, moyenne de cible, binning) doit être appris sur le train uniquement.
+* **Explosion polynomiale** : `PolynomialFeatures` de degré élevé sur beaucoup de colonnes crée un nombre énorme de variables. Contrôlez la dimension.
+* **Supprimer aveuglément les colonnes rares** : une variable rare peut être déterminante métier.
+* **Confondre corrélation et information** : une corrélation de Pearson nulle n'implique pas l'absence de relation.
+* **Se fier uniquement à `feature_importances_`** : sur des variables corrélées, l'importance peut être répartie de façon trompeuse. Préférez la permutation sur le test.
+* **Oublier l'encodage cyclique** : traiter une heure comme un nombre linéaire de 0 à 23 place 23 loin de 0.
+
+## Résumé du chapitre
+
+| Technique | Rôle | Exemple |
+| --- | --- | --- |
+| Ratio / produit | Exposer une relation métier | `df['revenu_par_personne'] = df['revenu'] / df['nb']` |
+| `KBinsDiscretizer` | Discrétiser une variable continue | `KBinsDiscretizer(n_bins=5, strategy='quantile')` |
+| `PolynomialFeatures` | Créer puissances et interactions | `PolynomialFeatures(degree=2, include_bias=False)` |
+| Encodage cyclique | Représenter une variable périodique | `np.sin(2 * np.pi * heure / 24)` |
+| `SelectKBest` | Filtrer les k meilleures variables | `SelectKBest(score_func=mutual_info_classif, k=5)` |
+| `RFE` / `RFECV` | Sélection par élimination récursive | `RFECV(estimator=LogisticRegression(), cv=3)` |
+| `SelectFromModel` | Sélection via un modèle (Lasso, arbre) | `SelectFromModel(Lasso(alpha=0.1))` |
+| `permutation_importance` | Importance fiable sur le test | `permutation_importance(model, X_test, y_test)` |
+
+Points essentiels à retenir :
+
+* Les variables bien construites comptent souvent plus que le choix de l'algorithme.
+* Les transformations de date (composantes et encodage cyclique) rendent les périodicités exploitables.
+* Les trois familles de sélection (filtres, wrappers, intrinsèques) sont complémentaires.
+* L'information mutuelle détecte des relations non linéaires que la corrélation de Pearson manque.
+* Validez toujours l'importance des variables sur un jeu de test, avec la permutation.
+
+À la fin de ce chapitre, vous savez créer des variables pertinentes, encoder les dates correctement et sélectionner un sous ensemble de variables robuste. Le livrable est un notebook ou script qui enrichit un jeu de données brut et compare la performance avant et après sélection.
+
+## Exercices d'application
+
+<Exercise n="1" title="Créer des variables métier" level="Échauffement">
+
+À partir d'un DataFrame contenant `revenu_mensuel`, `loyer`, `nb_personnes` et `anciennete_mois`, créez trois nouvelles variables pertinentes pour un modèle de scoring crédit. Justifiez chaque variable en une phrase.
+
+</Exercise>
+
+<Solution>
+
+Trois variables utiles : le taux d'effort (`loyer / revenu`), le revenu par personne, et un indicateur d'ancienneté stable (par exemple ancienneté supérieure à 12 mois). Elles capturent respectivement la pression financière, le niveau de vie réel et la stabilité du client.
+
+```python
+import pandas as pd
+
+df = pd.DataFrame({
+    "revenu_mensuel": [200000, 450000, 120000],
+    "loyer": [80000, 120000, 70000],
+    "nb_personnes": [4, 2, 5],
+    "anciennete_mois": [6, 36, 18]
+})
+
+df["taux_effort"] = (df["loyer"] / df["revenu_mensuel"]).round(2)
+df["revenu_par_personne"] = (df["revenu_mensuel"] / df["nb_personnes"]).round(0)
+df["anciennete_stable"] = (df["anciennete_mois"] >= 12).astype(int)
+
+print(df[["taux_effort", "revenu_par_personne", "anciennete_stable"]].to_string(index=False))
+```
+
+</Solution>
+
+<Exercise n="2" title="Encodage cyclique d'une heure" level="Application">
+
+Créez un DataFrame avec une colonne `heure` allant de 0 à 23. Ajoutez les colonnes `heure_sin` et `heure_cos`. Vérifiez que la distance euclidienne entre 23 h et 0 h est bien plus petite qu'entre 0 h et 12 h dans cet espace.
+
+</Exercise>
+
+<Solution>
+
+L'encodage cyclique place les heures sur un cercle. Les heures voisines sont proches, y compris le passage de 23 h à 0 h.
+
+```python
+import numpy as np
+import pandas as pd
+
+df = pd.DataFrame({"heure": [0, 12, 23]})
+df["heure_sin"] = np.sin(2 * np.pi * df["heure"] / 24)
+df["heure_cos"] = np.cos(2 * np.pi * df["heure"] / 24)
+
+p0 = df.loc[0, ["heure_sin", "heure_cos"]].to_numpy()
+p12 = df.loc[1, ["heure_sin", "heure_cos"]].to_numpy()
+p23 = df.loc[2, ["heure_sin", "heure_cos"]].to_numpy()
+
+d_0_23 = float(np.linalg.norm(p0 - p23))
+d_0_12 = float(np.linalg.norm(p0 - p12))
+print(df.round(3).to_string(index=False))
+print(f"Distance 0h à 23h : {d_0_23:.3f}")
+print(f"Distance 0h à 12h : {d_0_12:.3f}")
+```
+
+</Solution>
+
+<Exercise n="3" title="Comparer deux méthodes de sélection" level="Approfondissement">
+
+Sur un jeu `make_classification` avec 15 variables dont seulement 4 informatives, comparez les variables retenues par `SelectKBest` (information mutuelle) et par un `Lasso` (via les coefficients non nuls). Affichez les indices retenus par chaque méthode.
+
+</Exercise>
+
+<Solution>
+
+Les deux méthodes identifient généralement un noyau commun de variables informatives. Les différences viennent du fait que le filtre est univarié alors que le Lasso est multivarié.
+
+```python
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.feature_selection import SelectKBest, mutual_info_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+
+X, y = make_classification(
+    n_samples=600, n_features=15, n_informative=4,
+    n_redundant=2, n_repeated=0, random_state=42
+)
+
+skb = SelectKBest(score_func=mutual_info_classif, k=5)
+skb.fit(X, y)
+retenues_skb = np.where(skb.get_support())[0].tolist()
+
+lasso = Pipeline([
+    ("scaler", StandardScaler()),
+    ("clf", LogisticRegression(penalty="l1", solver="saga", C=0.1, max_iter=5000, random_state=42))
+])
+lasso.fit(X, y)
+coef = lasso.named_steps["clf"].coef_[0]
+retenues_lasso = np.where(np.abs(coef) > 1e-6)[0].tolist()
+
+print("Retenues par SelectKBest (MI) :", retenues_skb)
+print("Retenues par Lasso (L1)       :", retenues_lasso)
+print("Communes                      :", sorted(set(retenues_skb) & set(retenues_lasso)))
+```
+
+</Solution>

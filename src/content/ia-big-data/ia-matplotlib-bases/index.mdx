@@ -1,0 +1,177 @@
+# Matplotlib : figures, courbes et sous graphiques
+
+## Objectifs
+
+Vous allez apprendre à construire des figures reproductibles avec l'interface orientée objets de Matplotlib, à distinguer figure et axes, à annoter une courbe et à exporter un résultat.
+
+## Figure et axes
+
+Une `Figure` est la surface de dessin. Un `Axes` est une zone de tracé qui possède ses propres données, échelles et légendes. Préférez `fig, ax = plt.subplots()` à l'interface globale `plt.plot()` dans les rapports et applications.
+
+```python title="premiere_figure.py"
+import matplotlib.pyplot as plt
+
+mois = ["Janvier", "Février", "Mars", "Avril"]
+ventes = [12, 15, 13, 19]
+fig, ax = plt.subplots(figsize=(7, 4))
+ax.plot(mois, ventes, marker="o", color="#6439ff", label="Ventes")
+ax.set(title="Ventes mensuelles", xlabel="Mois", ylabel="Commandes")
+ax.grid(axis="y", alpha=0.25)
+ax.legend()
+fig.tight_layout()
+fig.savefig("ventes.png", dpi=160, bbox_inches="tight")
+plt.show()
+```
+
+```output
+Figure affichant une courbe à quatre points, légendée « Ventes », enregistrée dans ventes.png.
+```
+
+Une sortie graphique dépend de l'environnement d'exécution ; le bloc décrit ici le résultat attendu. Le fichier est enregistré avant l'appel à `show`, afin que le script fonctionne aussi en mode sans interface graphique.
+
+## Plusieurs vues cohérentes
+
+`plt.subplots(1, 2)` crée une figure et deux axes. Partagez les échelles avec `sharex=True` ou `sharey=True` lorsqu'une comparaison visuelle le justifie. Chaque axe doit avoir un titre et des unités compréhensibles sans lire le code.
+
+```python title="deux_axes.py"
+import matplotlib.pyplot as plt
+
+x = [1, 2, 3, 4]
+fig, axes = plt.subplots(1, 2, figsize=(8, 3))
+axes[0].plot(x, [2, 4, 6, 8])
+axes[0].set_title("Croissance linéaire")
+axes[1].plot(x, [1, 4, 9, 16], color="#00a8b5")
+axes[1].set_title("Croissance quadratique")
+fig.tight_layout()
+plt.show()
+```
+
+```output
+Figure à deux panneaux : une droite croissante et une courbe quadratique.
+```
+
+## Lisibilité et erreurs courantes
+
+Choisissez le type de graphique selon la question : une ligne pour une série ordonnée, un nuage de points pour deux mesures, une barre pour comparer quelques catégories. Évitez les palettes difficiles à distinguer, les axes tronqués non signalés et les légendes qui masquent les données. Ajoutez une annotation seulement si elle aide à interpréter un événement.
+
+Pour un notebook, `plt.show()` rend la figure visible. Pour un service automatisé, utilisez `savefig` puis fermez la figure avec `plt.close(fig)` afin de libérer la mémoire.
+
+## Construire une figure comme un document
+
+Une figure est la page complète; un `Axes` est une zone de tracé, avec son propre système de coordonnées, ses graduations et ses données. Les courbes, titres, légendes et annotations sont des éléments dessinés dans cet axe. Cette distinction permet de créer plusieurs graphiques sans mélanger leurs réglages.
+
+```python title="figure_deux_mesures.py"
+import matplotlib.pyplot as plt
+
+jours = ["Lun", "Mar", "Mer", "Jeu", "Ven"]
+commandes = [18, 24, 21, 31, 28]
+delais = [42, 38, 45, 33, 36]
+
+fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+axes[0].plot(jours, commandes, marker="o", label="Commandes")
+axes[0].set(title="Commandes reçues", ylabel="Nombre")
+axes[1].plot(jours, delais, marker="s", color="#00a8b5", label="Délai")
+axes[1].set(title="Délai moyen", ylabel="Minutes")
+for ax in axes:
+    ax.set_xlabel("Jour")
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend()
+fig.suptitle("Activité hebdomadaire du service à Dakar")
+fig.tight_layout()
+plt.show()
+```
+
+```output
+Figure composée de deux panneaux, avec unités, titres, repères et légendes.
+```
+
+Les données doivent être comparables dans leur ordre : le premier délai correspond au premier jour, etc. Si les listes ont des longueurs différentes, le graphique ne représente plus une table de mesures cohérente.
+
+### Choisir le graphique selon la question
+
+- Une **courbe** convient à une mesure ordonnée dans le temps, si les points intermédiaires ont un sens.
+- Un **diagramme en barres** compare des catégories distinctes.
+- Un **nuage de points** montre la relation possible entre deux variables numériques.
+- Un **histogramme** résume la distribution d'une variable numérique par intervalles.
+
+Relier par une ligne les catégories « Python », « PHP » et « C » est un contre-exemple : il suggère une continuité et un ordre numérique qui n'existent pas. Utilisez des barres pour comparer ces catégories.
+
+### Axes, unités et échelle
+
+Un axe doit préciser ce qui est mesuré et dans quelle unité. « Délai » est incomplet si le lecteur ne sait pas s'il s'agit de secondes ou de minutes. La plage choisie influence aussi la lecture : une barre qui part d'une valeur non nulle peut exagérer visuellement une différence.
+
+```python
+fig, ax = plt.subplots()
+ax.bar(["Semaine 1", "Semaine 2"], [80, 84], color=["#6439ff", "#00a8b5"])
+ax.set_ylim(0, 100)
+ax.set_ylabel("Dossiers traités")
+ax.set_title("Volume traité par semaine")
+```
+
+Pour une série temporelle où l'on étudie de faibles variations, un axe tronqué peut être utile, mais il doit être signalé explicitement. Ne choisissez pas l'échelle pour dramatiser une conclusion.
+
+### Contre-exemple : courbe lisse sans données intermédiaires
+
+Si l'on mesure les ventes uniquement le premier jour et le dernier jour du mois, dessiner une courbe lisse ne prouve pas que la progression a été régulière. La ligne relie les observations; elle n'ajoute pas les mesures manquantes. Utilisez un marqueur pour montrer les points observés et décrivez l'intervalle de collecte.
+
+### Couleurs, légendes et annotations
+
+La couleur doit aider à distinguer les séries sans être le seul moyen de les identifier. Ajoutez des marqueurs ou des noms de série, utilisez un contraste suffisant et vérifiez que le graphique reste lisible en niveaux de gris. Une légende ne doit pas recouvrir les données.
+
+Une annotation est utile pour expliquer une campagne, une panne ou un événement qui modifie une série. Une annotation décorative sans justification attire l'œil sans améliorer l'interprétation.
+
+### Mise en page et export
+
+`fig.tight_layout()` réduit le chevauchement des éléments; `fig.savefig(...)` écrit une image. Pour les rapports, indiquez une résolution adaptée et un nom de fichier descriptif. En automatisation, fermez la figure avec `plt.close(fig)` après l'enregistrement afin de libérer la mémoire.
+
+Enregistrez avant `plt.show()` quand le backend graphique risque de fermer la figure après son affichage. Un notebook interactif et un script exécuté sur un serveur sans écran n'ont pas forcément le même comportement.
+
+## Étude guidée : comparer les commandes hebdomadaires
+
+Pour comparer des catégories, on utilise des barres; pour observer l'évolution dans le temps, une courbe peut convenir. Le code suivant garde les données dans des listes de même longueur, ajoute les unités et exporte l'image avant de demander un affichage interactif.
+
+```python title="rapport_commandes.py"
+import matplotlib.pyplot as plt
+
+semaines = ["Semaine 1", "Semaine 2", "Semaine 3", "Semaine 4"]
+commandes = [118, 132, 127, 149]
+objectif = 130
+
+fig, ax = plt.subplots(figsize=(8, 4))
+couleurs = ["#6439ff" if valeur >= objectif else "#8a91a6" for valeur in commandes]
+barres = ax.bar(semaines, commandes, color=couleurs)
+ax.axhline(objectif, color="#00a8b5", linestyle="--", label="Objectif")
+ax.set_title("Commandes traitées par semaine")
+ax.set_ylabel("Nombre de commandes")
+ax.set_ylim(0, 170)
+ax.legend()
+ax.bar_label(barres, padding=3)
+fig.tight_layout()
+fig.savefig("commandes_hebdomadaires.png", dpi=160, bbox_inches="tight")
+plt.show()
+```
+
+```output
+Quatre barres sont affichées. Les semaines au-dessus de 130 se distinguent,
+et une ligne pointillée indique l'objectif.
+```
+
+La couleur est calculée à partir de la valeur, mais la légende de la ligne donne l'objectif. Pour une figure publiée, ajoutez aussi une explication textuelle des couleurs; une personne qui ne distingue pas les teintes doit pouvoir comprendre la même information.
+
+### Lire la figure avant d'en tirer une conclusion
+
+La troisième semaine est sous l'objectif et la quatrième au-dessus. Cela ne prouve pas que l'objectif a causé une hausse : il faut comparer les périodes, les volumes, les changements de collecte et d'autres facteurs. Le graphique décrit des observations; il ne démontre pas à lui seul une causalité.
+
+Le choix de `ylim(0, 170)` conserve une base zéro pour les barres, ce qui aide à comparer les longueurs. Si l'axe commençait à 115, la différence entre 118 et 149 semblerait beaucoup plus grande. Un axe tronqué n'est pas toujours interdit, mais il doit être évident et justifié.
+
+### Reproductibilité et qualité du rendu
+
+Une figure de rapport doit être compréhensible sans ouvrir le code source. Vérifiez le titre, le nom de chaque axe, les unités, la légende, les chevauchements et la lisibilité à la taille finale. Ajoutez une source et une période de collecte lorsqu'elles sont pertinentes.
+
+Pour automatiser une production en lot, choisissez un backend sans interface graphique, enregistrez chaque image dans un chemin contrôlé, puis appelez `plt.close(fig)`. Sans fermeture, un long traitement peut garder beaucoup de figures en mémoire.
+
+Contre-exemple : enregistrer `figure.png` dans le dossier courant sans dire quelles données elle contient. Le fichier est facile à écraser et impossible à relier au jeu de données. Utilisez un nom stable et descriptif ou incluez la date et la version du jeu de données dans un rapport.
+
+## Exercice
+
+Représentez la fréquentation de trois semaines dans deux panneaux : une courbe quotidienne et une comparaison des moyennes hebdomadaires. Ajoutez titres, unités, légendes et enregistrez l'image.

@@ -456,18 +456,7 @@ Les tests métier peuvent vérifier la création d'une tâche, le refus d'un tit
 Finalisez le package, ajoutez le fichier `pyproject.toml`, installez-le en mode éditable, lancez les tests et essayez chacune des commandes depuis un nouveau terminal. Rédigez un README avec les prérequis, les étapes d'installation, des exemples de commandes, l'emplacement des données et les limites connues.
 </Exercise>
 
-<Solution>
-La livraison doit au minimum contenir :
 
-- un package importable sous `src/todo_cli/` ;
-- un point d'entrée `__main__.py` ;
-- les modules modèle, stockage et CLI ;
-- un `pyproject.toml` avec les métadonnées et la commande installable ;
-- des tests lançables avec `python -m unittest discover -s tests` ;
-- un README qui explique l'activation de l'environnement, l'installation avec `python -m pip install -e .`, les commandes disponibles et l'option `--file`.
-
-Avant de déclarer le projet terminé, vérifiez une liste vide, un ajout, une liste persistante, une complétion, une suppression et au moins un cas d'erreur.
-</Solution>
 
 ## Livrable
 

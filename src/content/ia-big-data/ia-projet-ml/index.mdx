@@ -1,0 +1,50 @@
+# Projet intégrateur : pipeline complet de Machine Learning
+
+## Mission
+
+Construire un classifieur reproductible qui prédit le risque de désabonnement à partir d'un jeu tabulaire. Le projet doit rendre visibles les décisions, les limites et la qualité des prédictions, pas seulement fournir un score.
+
+## Étapes de réalisation
+
+1. Définissez la cible, l'unité d'observation, l'instant de prédiction et le coût des erreurs.
+2. Inspectez le schéma, les valeurs manquantes, les doublons, les fuites et la prévalence de la cible.
+3. Séparez apprentissage, validation et test avant tout apprentissage de transformation.
+4. Construisez un prétraitement numérique et catégoriel dans un `ColumnTransformer`.
+5. Comparez une baseline à au moins deux modèles pertinents avec validation croisée.
+6. Choisissez métrique et seuil selon l'usage, puis évaluez une seule fois sur le test.
+7. Sauvegardez le pipeline, les paramètres, les versions et le rapport.
+
+## Pipeline de départ
+
+```python title="pipeline_depart.py"
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+numeriques = ["anciennete", "depenses"]
+categories = ["region", "offre"]
+prep = ColumnTransformer([
+    ("num", make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), numeriques),
+    ("cat", make_pipeline(SimpleImputer(strategy="most_frequent"),
+                          OneHotEncoder(handle_unknown="ignore")), categories),
+])
+modele = make_pipeline(prep, LogisticRegression(max_iter=1000, class_weight="balanced"))
+```
+
+```output
+Pipeline composé de l'imputation et de la mise à l'échelle numériques, de l'encodage catégoriel et d'une régression logistique.
+```
+
+## Rapport à remettre
+
+Fournissez un README avec installation et exécution, dictionnaire des variables, protocole de découpage, baseline, métriques par classe, matrice de confusion, analyse d'erreurs, limites et procédure de prédiction. Incluez un test qui vérifie le contrat d'entrée et une graine aléatoire pour les étapes stochastiques.
+
+## Critères de réussite
+
+Le test final n'a participé ni au choix du modèle ni au réglage du seuil. Le pipeline accepte une ligne inconnue sans casser l'encodage. Les résultats sont reproductibles et les décisions de déploiement tiennent compte de la calibration, du coût des alertes et de l'équité entre sous groupes.
+
+## Extension
+
+Comparez un seuil fixe à un seuil choisi sur validation, mesurez calibration et stabilité temporelle, puis exposez une interface de prédiction locale avec journalisation sans donnée personnelle.

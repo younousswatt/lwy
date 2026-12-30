@@ -112,6 +112,50 @@ Conservez le code source sous `src/`, les tests dans `tests/` et les artefacts d
 Utilisez les types et conteneurs standard avant de gérer vous-même une allocation. En C++, la bibliothèque standard fournit déjà des abstractions qui rendent la propriété et la durée de vie plus sûres.
 </Callout>
 
+## Comprendre ce que construit le compilateur
+
+Un programme C++ est d'abord un ensemble de fichiers source. Le compilateur vérifie le langage et produit des objets; l'éditeur de liens rassemble ces objets et les bibliothèques nécessaires. `g++` réalise ces étapes pour un projet simple. Les messages d'erreur indiquent souvent la première ligne impossible à comprendre, tandis que les erreurs suivantes peuvent n'être que des conséquences.
+
+Dans PowerShell, utilisez les commandes depuis le dossier contenant `main.cpp` :
+
+```powershell
+g++ -std=c++20 -Wall -Wextra -Wpedantic -g .\main.cpp -o .\bibliotheque.exe
+if ($LASTEXITCODE -eq 0) { .\bibliotheque.exe }
+```
+
+Le test du code de sortie empêche d'exécuter un `.exe` périmé après une compilation ratée. Un build réussi vérifie la syntaxe et les types; il ne prouve pas que les règles métier sont justes.
+
+### Choisir une représentation qui exprime l'intention
+
+Un `std::vector<Livre>` signifie « séquence redimensionnable de livres ». Un `int` seul ne dit pas s'il représente un identifiant, un âge ou une quantité : choisissez des noms explicites, des types adaptés et des unités visibles. Initialisez les objets dès leur déclaration afin d'éviter une valeur laissée indéterminée.
+
+```cpp
+#include <string>
+
+struct Livre {
+    int id{};
+    std::string titre;
+    bool est_emprunte{};
+};
+```
+
+`{}` initialise l'entier à zéro et le booléen à `false`; `std::string` représente une chaîne gérée automatiquement. Un tableau de `char` manipulé sans capacité ni fin de chaîne vérifiée serait un contre-exemple plus fragile.
+
+### Entrée utilisateur et état invalide
+
+`std::cin` convertit les caractères en type demandé, mais cette conversion peut échouer. Ne poursuivez pas un calcul avec un flux en échec :
+
+```cpp
+int quantite{};
+std::cout << "Quantité : ";
+if (!(std::cin >> quantite) || quantite < 0) {
+    std::cerr << "Saisissez une quantité entière positive ou nulle.\n";
+    return 1;
+}
+```
+
+La condition vérifie séparément la conversion et la règle métier. Lire un entier avec succès ne rend pas une valeur négative acceptable pour une quantité.
+
 ## Erreurs fréquentes
 
 **Compiler en utilisant la commande C**
@@ -159,3 +203,14 @@ Testez `if (!(std::cin >> valeur))`, écrivez une explication sur `std::cerr`, p
 ## Livrable
 
 Un petit programme C++20 compilé avec avertissements et utilisant `std::string`, `std::vector` et une entrée contrôlée.
+
+## Compiler C++ sous Windows
+
+Dans un terminal PowerShell avec GCC, verifiez `g++ --version`, puis compilez et lancez le programme :
+
+```powershell
+g++ .\main.cpp -std=c++20 -Wall -Wextra -o .\main.exe
+if ($LASTEXITCODE -eq 0) { .\main.exe }
+```
+
+Si vous utilisez MSVC, ouvrez **Developer PowerShell for Visual Studio** et remplacez l'option du standard par `/std:c++20`. Le binaire cree est `main.exe`; lancez-le avec `.\main.exe` depuis son dossier.

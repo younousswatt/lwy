@@ -1,0 +1,38 @@
+# Machines à vecteurs de support
+
+## Objectifs
+
+Comprendre l'hyperplan, la marge, les vecteurs de support, le paramètre `C` et l'effet des noyaux linéaire et RBF.
+
+## Marge et noyaux
+
+Un SVM cherche une frontière qui sépare les classes en maximisant la marge. Les points proches de cette frontière sont les vecteurs de support. `C` règle le compromis entre marge large et pénalisation des erreurs. Un noyau RBF permet une frontière non linéaire, au prix d'une sensibilité au réglage de `C` et `gamma`.
+
+La mise à l'échelle est essentielle : la distance euclidienne utilisée par le noyau serait dominée par les variables ayant les plus grandes unités. Le scaler doit être ajusté dans le pipeline, uniquement sur les plis d'apprentissage.
+
+```python title="svm_pipeline.py"
+from sklearn.datasets import load_iris
+from sklearn.model_selection import cross_val_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+
+X, y = load_iris(return_X_y=True)
+modele = make_pipeline(StandardScaler(), SVC(C=1.0, kernel="rbf", gamma="scale"))
+scores = cross_val_score(modele, X, y, cv=5)
+print("exactitude moyenne :", round(scores.mean(), 3))
+```
+
+```output
+exactitude moyenne : environ 0.96
+```
+
+Le score varie avec les plis. Pour un grand jeu, un SVM avec noyau peut être coûteux en mémoire et en temps. Une variante linéaire ou un modèle d'arbres peut être plus adapté.
+
+## Choisir les paramètres
+
+Utilisez `GridSearchCV` ou `RandomizedSearchCV` sur des échelles logarithmiques pour `C` et `gamma`, avec une validation cohérente au problème. Gardez un jeu de test final. Pour des classes déséquilibrées, mesurez rappel, précision et PR AUC plutôt que l'exactitude seule.
+
+## Exercice
+
+Comparez SVM linéaire et RBF sur deux jeux synthétiques, l'un séparé par une droite et l'autre en cercles concentriques. Visualisez la frontière et discutez des erreurs.

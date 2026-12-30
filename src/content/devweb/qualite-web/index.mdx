@@ -582,72 +582,7 @@ Choisissez un site web existant (pas le vôtre) et effectuez un audit complet :
 Créez un rapport détaillé avec des recommandations concrètes et priorisées.
 </Exercise>
 
-<Solution>
-Sélectionnez un site (ex: le site d'une entreprise locale, un blog personnel, etc.).
 
-Outils à utiliser :
-- Lighthouse (Chrome DevTools)
-- WebAIM Contrast Checker
-- WAVE (accessibilité)
-- W3C Markup Validator
-- W3C CSS Validator
-- WebPageTest (performance)
-- SEO Checker (ex: seoptimer.com)
-
-Structure du rapport :
-
-# Audit de qualité - [Nom du site]
-
-## Informations générales
-- URL : [URL]
-- Date de l'audit : [Date]
-- Auditeur : [Votre nom]
-
-## Accessibilité
-**Score Lighthouse : X/100**
-
-### Points forts
-- [ ] ...
-
-### Points faibles
-- [ ] ...
-
-### Recommandations
-1. [Priorité] : ...
-2. [Priorité] : ...
-
-## Performance
-**Score Lighthouse : X/100**
-
-### Core Web Vitals
-- LCP : Xs (objectif &lt; 2.5s)
-- FID : Xms (objectif &lt; 100ms)
-- CLS : X (objectif &lt; 0.1)
-
-### Recommandations
-1. [Priorité] : ...
-2. [Priorité] : ...
-
-## SEO
-**Score Lighthouse : X/100**
-
-### Points forts
-- [ ] ...
-
-### Points faibles
-- [ ] ...
-
-### Recommandations
-1. [Priorité] : ...
-2. [Priorité] : ...
-
-## Validation
-- HTML : X erreurs, Y avertissements
-- CSS : X erreurs, Y avertissements
-
-## Conclusion
-Résumé des principaux problèmes et recommandations globales.
-</Solution>
 
 ## Livrable
 
@@ -689,3 +624,9 @@ Effectuez un audit complet d'un site existant. L'audit doit inclure :
 - [MDN - Performance](https://developer.mozilla.org/fr/docs/Web/Performance) : Guide sur la performance web.
 - [Google Core Web Vitals](https://web.dev/vitals/) : Documentation des Core Web Vitals.
 - [Google SEO Starter Guide](https://developers.google.com/search/docs) : Guide de base du SEO selon Google.
+
+## Audit dans Edge ou Chrome sous Windows
+
+Ouvrez la version servie par Live Server, puis lancez `F12 > Lighthouse` pour mesurer accessibilite, bonnes pratiques et performance. Utilisez l'onglet **Console** pour corriger les erreurs et **Network** pour reperer les ressources lentes. Refaites l'audit apres les corrections, dans les memes conditions.
+
+Verifiez aussi le clavier sans souris : utilisez `Tab`, `Shift+Tab`, `Entree` et `Espace`. A 200 % de zoom, tous les textes et boutons doivent rester accessibles sans defilement horizontal.

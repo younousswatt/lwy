@@ -37,7 +37,11 @@ Pour ce module, nous utiliserons principalement la console du navigateur pour ex
 
 ```javascript
 // Dans la console du navigateur
-console.log("Bonjour, monde !");
+console.log("Bonjour, Younouss ! Depuis Dakar.");
+```
+
+```output
+Bonjour, Younouss ! Depuis Dakar.
 ```
 
 ### Types de données
@@ -787,56 +791,7 @@ Créez une calculatrice en console avec les fonctionnalités suivantes :
 La fonction `calculatrice` doit accepter les opérations "add", "sub", "mul", "div". Gérez les erreurs (division par zéro, opération invalide).
 </Exercise>
 
-<Solution>
-```javascript
-function addition(a, b) {
-  return a + b;
-}
 
-function soustraction(a, b) {
-  return a - b;
-}
-
-function multiplication(a, b) {
-  return a * b;
-}
-
-function division(a, b) {
-  if (b === 0) {
-    throw new Error("Division par zéro");
-  }
-  return a / b;
-}
-
-function calculatrice(operation, a, b) {
-  const operations = {
-    add: addition,
-    sub: soustraction,
-    mul: multiplication,
-    div: division,
-  };
-
-  const fn = operations[operation];
-  if (!fn) {
-    throw new Error(`Opération invalide : ${operation}`);
-  }
-
-  try {
-    return fn(a, b);
-  } catch (error) {
-    return `Erreur : ${error.message}`;
-  }
-}
-
-// Tests
-console.log(calculatrice("add", 5, 3)); // 8
-console.log(calculatrice("sub", 5, 3)); // 2
-console.log(calculatrice("mul", 5, 3)); // 15
-console.log(calculatrice("div", 5, 3)); // 1.666...
-console.log(calculatrice("div", 5, 0)); // "Erreur : Division par zéro"
-console.log(calculatrice("mod", 5, 3)); // "Erreur : Opération invalide : mod"
-```
-</Solution>
 
 ## Livrable
 
@@ -877,3 +832,21 @@ Créez une calculatrice fonctionnelle en console. La calculatrice doit inclure :
 - [You Don't Know JS](https://github.com/getify/You-Dont-Know-JS) : Série de livres approfondis sur les mécanismes internes de JavaScript.
 - [Eloquent JavaScript](https://eloquentjavascript.net/) : Livre gratuit sur JavaScript, avec exercices.
 - [JavaScript30](https://javascript30.com/) : Challenge de 30 jours pour construire 30 projets JavaScript.
+
+## Executer JavaScript sous Windows
+
+Si `node` n'existe pas, installez Node.js LTS avec PowerShell :
+
+```powershell
+winget install --id OpenJS.NodeJS.LTS --exact
+```
+
+Fermez puis rouvrez le terminal VS Code, et verifiez l'installation avant d'executer le fichier :
+
+```powershell
+node --version
+Set-Location "$HOME\Documents\site-lwy"
+node .\script.js
+```
+
+Remplacez `script.js` par le nom reel du fichier. Si le code utilise le DOM, ouvrez plutot la page HTML dans le navigateur; `document` et `window` n'existent pas dans un script Node ordinaire.

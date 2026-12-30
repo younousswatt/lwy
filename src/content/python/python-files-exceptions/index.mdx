@@ -471,40 +471,7 @@ Créez un analyseur de logs qui :
 Gérez les erreurs de fichier inexistant.
 </Exercise>
 
-<Solution>
-```python
-import os
 
-def analyser_logs(fichier_logs):
-    statistiques = {"INFO": 0, "WARNING": 0, "ERROR": 0}
-    errors = []
-
-    try:
-        with open(fichier_logs, "r", encoding="utf-8") as fichier:
-            for ligne in fichier:
-                if "[INFO]" in ligne:
-                    statistiques["INFO"] += 1
-                elif "[WARNING]" in ligne:
-                    statistiques["WARNING"] += 1
-                elif "[ERROR]" in ligne:
-                    statistiques["ERROR"] += 1
-                    errors.append(ligne)
-    except FileNotFoundError:
-        print(f"Le fichier {fichier_logs} n'existe pas")
-        return
-
-    print("Statistiques :")
-    for niveau, count in statistiques.items():
-        print(f"{niveau} : {count}")
-
-    if errors:
-        with open("errors.log", "w", encoding="utf-8") as fichier_erreur:
-            fichier_erreur.writelines(errors)
-        print(f"{len(errors)} logs ERROR écrits dans errors.log")
-
-analyser_logs("application.log")
-```
-</Solution>
 
 ## Livrable
 

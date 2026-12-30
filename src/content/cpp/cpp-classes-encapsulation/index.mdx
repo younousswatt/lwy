@@ -21,6 +21,7 @@ Une classe définit un invariant et les opérations permises sur ses données. C
 
 ```cpp
 #include <string>
+#include <utility>
 
 class Livre {
 public:
@@ -94,6 +95,47 @@ Une classe de bibliothèque peut contenir une collection de livres et déléguer
 Une classe utile protège ses invariants et offre une interface petite et cohérente. Ajouter une classe autour de chaque type simple n'améliore pas automatiquement le programme.
 </Callout>
 
+## Protéger les invariants d'un objet
+
+Une classe regroupe un état et les opérations qui le maintiennent cohérent. L'encapsulation ne sert pas uniquement à cacher des champs : elle empêche le reste du programme de créer des états impossibles.
+
+Pour un livre, l'invariant peut être : le titre n'est jamais vide et le nombre d'exemplaires disponibles ne devient jamais négatif. Si le champ est public, chaque appelant peut contourner ces règles. Une méthode contrôlée centralise la validation :
+
+```cpp
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+class Livre {
+public:
+    explicit Livre(std::string titre) : titre_(std::move(titre))
+    {
+        if (titre_.empty()) {
+            throw std::invalid_argument("Le titre est obligatoire.");
+        }
+    }
+
+    [[nodiscard]] const std::string& titre() const noexcept { return titre_; }
+
+private:
+    std::string titre_;
+};
+```
+
+Le constructeur établit l'invariant dès la création. `private` interdit les affectations directes, `const` indique qu'une lecture ne modifie pas l'objet et `[[nodiscard]]` signale un résultat qu'il serait probablement inutile d'ignorer.
+
+### Contre-exemple : une classe qui n'a pas de responsabilité
+
+Une classe avec des champs publics et aucun comportement n'est parfois une simple structure de données, ce qui peut être parfaitement acceptable. Elle ne doit cependant pas prétendre protéger un invariant qu'elle ne contrôle pas. Si chaque écran vérifie lui-même le titre, la règle sera dupliquée et pourra diverger.
+
+À l'inverse, transformer chaque fonction en classe n'améliore pas automatiquement le design. Une fonction pure, courte et sans état peut rester une fonction libre. Choisissez une classe lorsque l'objet possède un état cohérent ou une responsabilité durable.
+
+### Composition et durée de vie
+
+La composition exprime qu'un objet en contient un autre : une `Bibliotheque` possède une collection de `Livre`. L'héritage exprime une relation « est un » et n'est approprié que si le type dérivé respecte le contrat du type de base. Un objet qui « utilise » un autre service n'a pas besoin d'en hériter.
+
+Un destructeur n'est généralement pas à écrire manuellement lorsque les membres standards savent gérer leurs ressources. Cette règle du zéro réduit le risque d'oublier copie, déplacement ou libération.
+
 ## Erreurs fréquentes
 
 **Laisser les données publiques sans nécessité**
@@ -134,9 +176,7 @@ Vérifiez le montant avant l'addition. Retournez un résultat explicite ou lance
 Placez une classe dans un en-tête et ses méthodes dans un `.cpp`. Compilez le tout avec un fichier `main.cpp`.
 </Exercise>
 
-<Solution>
-L'en-tête contient la déclaration de classe et sa garde d'inclusion. Le `.cpp` inclut cet en-tête et définit les méthodes avec `Compte::`. Chaque unité inclut la même interface publique.
-</Solution>
+
 
 ## Livrable
 

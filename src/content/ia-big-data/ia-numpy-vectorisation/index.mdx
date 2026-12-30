@@ -1,0 +1,266 @@
+# NumPy : vectorisation, broadcasting et algèbre linéaire
+
+## Objectifs
+
+À la fin de ce chapitre, vous saurez remplacer des boucles numériques par des opérations vectorisées, appliquer les règles de broadcasting, utiliser des fonctions universelles et résoudre de petits problèmes d'algèbre linéaire.
+
+## Pourquoi vectoriser
+
+Une boucle Python traite les valeurs une à une. NumPy délègue le calcul à des boucles natives optimisées et stocke les valeurs dans des blocs contigus. La vectorisation réduit le code et améliore souvent fortement le temps d'exécution. Elle ne signifie pas que le calcul devient gratuit : la taille des tableaux et les tableaux temporaires comptent toujours.
+
+```python title="vectorisation.py"
+import numpy as np
+
+prix = np.array([100, 250, 400])
+prix_ttc = prix * 1.18
+print(prix_ttc)
+print(np.where(prix >= 250, "tarif élevé", "tarif courant"))
+```
+
+```output
+[118. 295. 472.]
+['tarif courant' 'tarif élevé' 'tarif élevé']
+```
+
+`np.where` choisit une valeur élément par élément selon un masque. Il ne remplace pas une instruction conditionnelle complexe : utilisez des opérations vectorisées simples et lisibles.
+
+## Broadcasting
+
+NumPy compare les formes de droite à gauche. Deux dimensions sont compatibles si elles sont égales ou si l'une vaut 1. Les dimensions manquantes sont considérées égales à 1. Ainsi, un vecteur de forme `(3,)` peut être appliqué aux colonnes d'une matrice `(2, 3)`.
+
+```python title="broadcasting.py"
+import numpy as np
+
+temperatures = np.array([[20, 22, 24], [18, 21, 23]])
+correction = np.array([1, 0, -1])
+print(temperatures + correction)
+print(temperatures.mean(axis=0))
+```
+
+```output
+[[21 22 23]
+ [19 21 22]]
+[19.  21.5 23.5]
+```
+
+Si une opération échoue, affichez `a.shape` et `b.shape` avant de modifier les données. Ajouter une dimension avec `[:, None]` ou `[None, :]` explicite l'axe voulu.
+
+## Fonctions universelles et agrégations
+
+Les fonctions `np.sqrt`, `np.exp`, `np.log`, `np.clip` et `np.isfinite` s'appliquent efficacement aux tableaux. Les agrégations acceptent `axis=0` pour réduire les lignes et `axis=1` pour réduire les colonnes. Une erreur fréquente consiste à calculer une moyenne globale alors que chaque variable doit être normalisée séparément.
+
+## Algèbre linéaire
+
+`A @ B` calcule le produit matriciel. Pour un tableau `X` de forme `(observations, variables)`, `X.T @ X` donne une matrice carrée de produits entre variables. `np.linalg.norm` calcule une norme et `np.linalg.solve(A, b)` résout `Ax=b` sans former explicitement l'inverse.
+
+```python title="produit_matriciel.py"
+import numpy as np
+
+X = np.array([[1., 2.], [3., 4.]])
+w = np.array([0.5, 2.])
+print(X @ w)
+print(np.linalg.norm(w))
+print(np.linalg.solve(np.array([[2., 1.], [1., 3.]]), [5., 6.]))
+```
+
+```output
+[4.5 9.5]
+2.0615528128088303
+[1.8 1.4]
+```
+
+## Décomposer une opération vectorisée
+
+La vectorisation consiste à exprimer une opération sur un tableau entier plutôt que d'écrire une boucle Python qui traite chaque case. NumPy exécute alors la boucle dans du code natif optimisé et applique les règles de forme à tout le tableau. La logique mathématique ne change pas : c'est l'expression du calcul qui change.
+
+```python title="comparaison_boucle_vecteur.py"
+import numpy as np
+
+prix_ht = np.array([1000.0, 2500.0, 4000.0])
+taux_tva = 0.18
+
+prix_ttc = np.empty_like(prix_ht)
+for i in range(len(prix_ht)):
+    prix_ttc[i] = prix_ht[i] * (1 + taux_tva)
+
+prix_ttc_vectorise = prix_ht * (1 + taux_tva)
+print(np.allclose(prix_ttc, prix_ttc_vectorise))
+print(prix_ttc_vectorise)
+```
+
+```output
+True
+[1180. 2950. 4720.]
+```
+
+`empty_like` réserve un tableau de même forme et de même type que `prix_ht`. La boucle remplit chaque position; l'expression vectorisée applique la multiplication à chaque élément. `np.allclose` compare des nombres flottants avec une tolérance, car certaines valeurs décimales ne sont pas représentées exactement en binaire.
+
+### Déterminer ce que représente chaque axe
+
+Une forme est un contrat sur les dimensions, mais elle ne dit pas le sens métier de ces dimensions. Dans une matrice `(jours, produits)`, l'axe 0 parcourt les jours et l'axe 1 les produits. `mean(axis=0)` réduit les jours et renvoie une moyenne par produit; `mean(axis=1)` réduit les produits et renvoie une moyenne par jour.
+
+```python title="choisir_un_axe.py"
+import numpy as np
+
+# Lignes : jours; colonnes : produits
+ventes = np.array([
+    [10, 4, 7],
+    [13, 6, 8],
+    [11, 5, 9],
+])
+print("moyenne par produit :", ventes.mean(axis=0))
+print("moyenne par jour :", ventes.mean(axis=1))
+```
+
+```output
+moyenne par produit : [11.33333333  5.          8.        ]
+moyenne par jour : [7.         9.         8.33333333]
+```
+
+Sans commentaire sur les axes, il est facile de produire un résultat numériquement plausible mais métierment inversé. Avant une réduction, écrivez sur papier la dimension qui doit disparaître et celle qui doit rester.
+
+### Broadcasting : étendre sans copier conceptuellement
+
+Le broadcasting compare les dimensions depuis la droite. Elles sont compatibles si elles sont égales ou si l'une vaut 1. Les dimensions de gauche absentes sont traitées comme des dimensions de taille 1. NumPy peut ainsi ajouter un vecteur de trois remises à chaque ligne d'une matrice de forme `(jours, 3)`.
+
+```python title="remise_par_produit.py"
+import numpy as np
+
+ventes = np.array([
+    [1000, 2000, 3000],
+    [1500, 2400, 3300],
+])
+remises = np.array([0.00, 0.10, 0.20])
+apres_remise = ventes * (1 - remises)
+print(apres_remise)
+```
+
+```output
+[[1000. 1800. 2400.]
+ [1500. 2160. 2640.]]
+```
+
+Contre-exemple : une matrice `(2, 3)` et un vecteur `(2,)` ne sont généralement pas compatibles. NumPy compare `3` à `2`, et ne peut pas deviner si ces deux nombres sont des jours, des produits ou des lots. Si une valeur est associée à chaque ligne, utilisez `valeurs_par_jour[:, None]` pour la forme `(2, 1)`. Si elle est associée à chaque colonne, utilisez une forme `(3,)` ou `(1, 3)`.
+
+### Masques, `where` et calcul conditionnel
+
+Une comparaison vectorisée crée un tableau booléen. Ce tableau est un masque; il peut sélectionner des éléments ou alimenter une fonction comme `np.where`. `np.where(condition, a, b)` choisit élément par élément, tandis qu'un `if` Python attend une seule valeur vraie ou fausse.
+
+```python title="masques.py"
+import numpy as np
+
+temps_attente = np.array([8, 24, 12, 41])
+long = temps_attente >= 20
+print(long)
+print(temps_attente[long])
+print(np.where(long, "à traiter", "dans le délai"))
+```
+
+```output
+[False  True False  True]
+[24 41]
+['dans le délai' 'à traiter' 'dans le délai' 'à traiter']
+```
+
+Contre-exemple :
+
+```python
+if temps_attente >= 20:
+    print("au moins une valeur dépasse le seuil")
+```
+
+Cette condition est ambiguë car elle contient plusieurs booléens. Utilisez `np.any(temps_attente >= 20)` pour demander si au moins une valeur correspond, ou `np.all(...)` pour demander si toutes correspondent. Le choix dépend du sens métier.
+
+### Calcul élément par élément ou produit matriciel
+
+L'opérateur `*` multiplie des valeurs élément par élément, sous réserve de broadcasting. L'opérateur `@` effectue un produit matriciel et combine les variables selon les règles de l'algèbre linéaire.
+
+```python title="produit_elementaire_ou_matriciel.py"
+import numpy as np
+
+prix = np.array([1000, 2000, 3000])
+quantites = np.array([2, 1, 4])
+print("totaux par produit :", prix * quantites)
+print("chiffre d'affaires :", prix @ quantites)
+```
+
+```output
+totaux par produit : [ 2000  2000 12000]
+chiffre d'affaires : 16000
+```
+
+Remplacer `@` par `*` dans le calcul du chiffre d'affaires ne produit pas un total, mais un tableau de sous-totaux. Additionnez ces sous-totaux ou utilisez le produit scalaire si c'est bien la question posée.
+
+### Temps, mémoire et vues
+
+La vectorisation évite souvent le coût d'une boucle Python, mais peut créer des tableaux temporaires de grande taille. Pour un tableau de plusieurs gigaoctets, une expression qui copie plusieurs intermédiaires peut dépasser la mémoire disponible. Mesurez le temps et la mémoire sur un jeu représentatif avant d'optimiser.
+
+Une tranche NumPy est souvent une vue sur les mêmes données :
+
+```python
+donnees = np.array([10, 20, 30, 40])
+extrait = donnees[1:3]
+extrait[0] = 99
+print(donnees)
+```
+
+```output
+[10 99 30 40]
+```
+
+Modifier la vue modifie ici le tableau d'origine. Si la copie est voulue, écrivez `extrait = donnees[1:3].copy()`. Le choix entre vue et copie est donc une décision de propriété des données, pas seulement une question de vitesse.
+
+## Étude guidée : analyser les ventes de trois produits
+
+Considérons une matrice dont les lignes sont les semaines et les colonnes les produits. L'unité de la matrice est le nombre d'articles vendus. En écrivant explicitement cette convention, chaque axe de réduction devient plus facile à vérifier.
+
+```python title="analyse_ventes.py"
+import numpy as np
+
+# Lignes : semaines; colonnes : produits A, B et C
+ventes = np.array([
+    [12, 8, 5],
+    [15, 11, 6],
+    [9, 14, 8],
+    [18, 7, 10],
+])
+prix_fcfa = np.array([1500, 2500, 4000])
+
+quantites_par_produit = ventes.sum(axis=0)
+chiffre_affaires = quantites_par_produit @ prix_fcfa
+objectif = np.array([12, 10, 7])
+atteint = ventes >= objectif
+
+print("quantités :", quantites_par_produit)
+print("CA total :", chiffre_affaires, "FCFA")
+print("semaines où tous les objectifs sont atteints :", np.all(atteint, axis=1))
+```
+
+```output
+quantités : [54 40 29]
+CA total : 297000 FCFA
+semaines où tous les objectifs sont atteints : [False False False False]
+```
+
+Le calcul `sum(axis=0)` réduit les quatre lignes et laisse trois totaux, un par produit. Le produit `@` multiplie ces quantités par les prix puis additionne les produits; il renvoie un scalaire de chiffre d'affaires. Dans `np.all(atteint, axis=1)`, l'axe des produits est réduit afin de répondre à la question « cette semaine a-t-elle atteint tous les objectifs ? ».
+
+### Détecter un axe choisi par erreur
+
+Si l'on écrit `ventes.sum(axis=1)`, le résultat contient quatre valeurs, une par semaine. Ce n'est pas faux en soi : c'est une autre question. Le piège consiste à interpréter ces quatre sommes comme des totaux par produit.
+
+Ajoutez une assertion à une analyse importante :
+
+```python
+assert quantites_par_produit.shape == (3,)
+assert np.isscalar(chiffre_affaires)
+```
+
+Ces assertions contrôlent la forme attendue, pas la qualité commerciale des prix ou l'absence de doublons. Les tests de forme doivent être complétés par des contrôles de données et de logique métier.
+
+## À retenir
+
+Vérifiez les formes avant le calcul, nommez l'axe des réductions et évitez les copies temporaires inutiles pour de grands tableaux. Les opérations matricielles ne dispensent pas de contrôler unités, valeurs manquantes et dimensions.
+
+## Exercice
+
+Créez une matrice de ventes de trois produits sur quatre mois. Calculez la moyenne par produit, appliquez une remise différente à chaque produit par broadcasting, puis calculez le chiffre d'affaires mensuel avec un produit matriciel.

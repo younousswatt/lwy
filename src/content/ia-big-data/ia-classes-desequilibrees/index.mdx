@@ -1,0 +1,35 @@
+# Données déséquilibrées et coût des erreurs
+
+## Objectifs
+
+Vous apprendrez pourquoi l'exactitude est trompeuse en présence d'une classe rare, comment choisir des métriques et comment ajuster seuil et poids sans contaminer l'évaluation.
+
+## Baseline et métriques
+
+Si 99 % des transactions sont normales, prédire « normale » pour chaque ligne donne 99 % d'exactitude et détecte zéro fraude. Commencez par la prévalence, la matrice de confusion, le rappel, la précision et la PR AUC. Le choix dépend du coût des faux positifs et des faux négatifs.
+
+```python title="mesurer_une_classe_rare.py"
+from sklearn.metrics import classification_report, confusion_matrix
+
+reel = [0, 0, 0, 0, 1, 1]
+pred = [0, 0, 0, 1, 1, 0]
+print(confusion_matrix(reel, pred))
+print(classification_report(reel, pred, digits=2, zero_division=0))
+```
+
+```output
+[[3 1]
+ [1 1]]
+```
+
+La matrice se lit avec les lignes comme classes réelles et les colonnes comme prédictions. Le rapport complet affiche aussi précision et rappel par classe.
+
+## Poids, rééchantillonnage et seuil
+
+`class_weight="balanced"` augmente la pénalité des erreurs sur les classes rares. Le suréchantillonnage ou sous échantillonnage doit être effectué dans chaque pli d'entraînement, jamais avant la séparation. Le seuil de décision transforme une probabilité en classe ; le régler sur les mêmes données que celles utilisées pour annoncer la performance crée un biais optimiste.
+
+La courbe précision rappel est souvent plus informative que ROC lorsque la classe positive est très rare. Fixez le seuil selon une contrainte métier, par exemple un rappel minimal ou un nombre maximal d'alertes examinées par jour.
+
+## Exercice
+
+Construisez une validation stratifiée, comparez un modèle standard à `class_weight="balanced"` et choisissez un seuil satisfaisant une contrainte de rappel. Présentez le nombre de faux positifs attendu.

@@ -60,6 +60,10 @@ else:
     print("Insuffisant")
 ```
 
+```output
+Très bien
+```
+
 <Callout type="tip">
 Utilisez `elif` pour tester plusieurs conditions exclusives. Si la première condition est vraie, les suivantes ne sont pas évaluées (court-circuit).
 </Callout>
@@ -473,28 +477,7 @@ Créez un jeu de devinettes où :
 Indice : utilisez `random.randint(1, 100)` pour le nombre aléatoire.
 </Exercise>
 
-<Solution>
-```python
-import random
 
-nombre_secret = random.randint(1, 100)
-tentatives = 0
-
-print("Devinez le nombre entre 1 et 100")
-
-while True:
-    devinette = int(input("Votre devinette : "))
-    tentatives += 1
-
-    if devinette < nombre_secret:
-        print("Plus grand")
-    elif devinette > nombre_secret:
-        print("Plus petit")
-    else:
-        print(f"Bravo ! Vous avez trouvé en {tentatives} tentative(s)")
-        break
-```
-</Solution>
 
 ## Livrable
 
@@ -536,3 +519,9 @@ Créez un jeu de devinettes en Python. Le jeu doit inclure :
 - [Real Python - List Comprehensions](https://realpython.com/list-comprehension-python/) : Guide complet sur les comprehensions.
 - [Python for Loop](https://www.w3schools.com/python/python_for_loops.asp) : Tutoriel interactif sur les boucles.
 - [PEP 202 - List Comprehensions](https://peps.python.org/pep-0202/) : PEP original sur les list comprehensions.
+
+## Tracer une condition ou une boucle sous Windows
+
+Placez un point d'arret dans VS Code en cliquant a gauche du numero de ligne, selectionnez l'interpreteur Python, puis appuyez sur `F5`. Parcourez les iterations avec **Step Over** et observez la valeur des variables dans **Variables**.
+
+Pour un controle rapide depuis PowerShell, lancez `py .\conditions.py`. Ajoutez des cas de test aux limites, par exemple zero, une valeur negative et la borne exacte d'un intervalle.

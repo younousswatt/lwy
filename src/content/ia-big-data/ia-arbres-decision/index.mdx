@@ -1,0 +1,590 @@
+# Arbres de décision et interprétabilité
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous serez capable de :
+
+- Expliquer la structure d'un arbre de décision et lire un chemin de décision.
+- Calculer l'impureté de Gini et l'entropie sur un exemple simple.
+- Entraîner et visualiser un `DecisionTreeClassifier` avec scikit learn.
+- Régler les hyperparamètres de complexité pour limiter le surapprentissage.
+- Comprendre le post élagage par coût complexité avec `ccp_alpha`.
+- Identifier les forces et limites des arbres, y compris en régression.
+
+## Prérequis
+
+Ce chapitre suppose que vous connaissez les bases de la classification supervisée, la séparation train test et les métriques vues dans les modules précédents (Fondamentaux du Machine Learning, Séparation des données et validation croisée, Régression logistique et classification probabiliste, Métriques d'évaluation des modèles de classification). Vous devez être à l'aise avec pandas, NumPy, matplotlib et scikit learn.
+
+## Anatomie d'un arbre de décision
+
+Un arbre de décision est un modèle qui pose une suite de questions binaires sur les variables d'entrée. Chaque question découpe les données en deux groupes plus homogènes.
+
+Les éléments de vocabulaire à maîtriser :
+
+- **Nœud racine** : le premier test, en haut de l'arbre (profondeur 0).
+- **Nœud interne** : un test intermédiaire de la forme `variable <= seuil`.
+- **Branche** : le résultat d'un test (vrai ou faux).
+- **Feuille** : un nœud terminal qui donne une prédiction.
+- **Profondeur** : nombre d'arêtes entre la racine et un nœud.
+- **Pureté** : un nœud est pur s'il ne contient qu'une seule classe. L'impureté mesure le mélange.
+
+L'arbre est apprécié pour sa lecture naturelle : on peut expliquer une prédiction en suivant un chemin.
+
+### Premier exemple métier : accord de prêt
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import pandas as pd
+from sklearn.tree import DecisionTreeClassifier, export_text
+
+rng = np.random.default_rng(42)
+n = 300
+revenu = rng.normal(2500, 800, n).clip(600, 7000)
+anciennete = rng.integers(0, 20, n)
+dette = rng.normal(0.35, 0.15, n).clip(0.05, 0.95)
+# Règle métier simulée (avec bruit)
+score = (revenu / 5000) + (anciennete / 15) - (dette * 2.2)
+proba = 1 / (1 + np.exp(-score + 0.3))
+y = (rng.random(n) < proba).astype(int)
+
+X = pd.DataFrame({
+    'revenu_mensuel': revenu.round(0),
+    'anciennete_annees': anciennete,
+    'taux_endettement': dette.round(3)
+})
+
+arbre = DecisionTreeClassifier(max_depth=3, random_state=42)
+arbre.fit(X, y)
+
+print(export_text(arbre, feature_names=list(X.columns), max_depth=3))
+print(f"Profondeur : {arbre.get_depth()}")
+print(f"Nombre de feuilles : {arbre.get_n_leaves()}")
+
+# Deux nouveaux clients
+clients = pd.DataFrame({
+    'revenu_mensuel': [1800.0, 4200.0],
+    'anciennete_annees': [1, 8],
+    'taux_endettement': [0.55, 0.20]
+})
+pred = arbre.predict(clients)
+proba = arbre.predict_proba(clients)
+for i in range(len(clients)):
+    statut = 'accordé' if pred[i] == 1 else 'refusé'
+    print(f"Client {i+1} -> {statut} (proba classe 1 = {proba[i, 1]:.3f})")
+```
+
+On peut suivre le chemin de chaque client dans les règles textuelles. C'est cette traçabilité qui rend les arbres utiles dans les contextes réglementés.
+
+## Mesurer l'impureté : Gini et entropie
+
+### Définitions
+
+Pour choisir la meilleure question, l'arbre mesure à quel point un nœud est mélangé.
+
+Pour un nœud contenant des proportions `p_k` pour chaque classe `k` :
+
+- **Indice de Gini** : `Gini = 1 moins somme(p_k au carré)`. Il vaut 0 si le nœud est pur. Pour 2 classes équilibrées, il vaut 0,5 (maximum en binaire).
+- **Entropie** : `H = somme négative de p_k * log2(p_k)` (avec la convention `0 * log2(0) = 0`). Elle vaut 0 si pur, et 1 bit pour deux classes équiprobables.
+- **Gain d'information** : entropie du parent moins la somme pondérée des entropies des enfants.
+
+Le `DecisionTreeClassifier` de sklearn utilise Gini par défaut (`criterion='gini'`). On peut aussi utiliser `criterion='entropy'` ou `criterion='log_loss'`.
+
+### Calcul à la main
+
+```python
+import numpy as np
+import pandas as pd
+
+# Petit jeu : 10 demandes de prêt
+data = pd.DataFrame({
+    'revenu': [1200, 1500, 1800, 2200, 2400, 3200, 3500, 4000, 4500, 5000],
+    'accorde': [0, 0, 0, 0, 1, 0, 1, 1, 1, 1]  # 0 = non, 1 = oui
+})
+
+def gini(y):
+    classes, counts = np.unique(y, return_counts=True)
+    p = counts / counts.sum()
+    return 1 - np.sum(p ** 2)
+
+def entropie(y):
+    classes, counts = np.unique(y, return_counts=True)
+    p = counts / counts.sum()
+    p = p[p > 0]
+    return -np.sum(p * np.log2(p))
+
+y_parent = data['accorde'].to_numpy()
+print(f"Parent : Gini={gini(y_parent):.4f}  Entropie={entropie(y_parent):.4f}")
+print()
+print("Test de deux seuils sur revenu :")
+for seuil in [2300, 3000]:
+    gauche = data[data['revenu'] <= seuil]['accorde'].to_numpy()
+    droite = data[data['revenu'] > seuil]['accorde'].to_numpy()
+    n = len(y_parent)
+    g = (len(gauche)/n) * gini(gauche) + (len(droite)/n) * gini(droite)
+    h = (len(gauche)/n) * entropie(gauche) + (len(droite)/n) * entropie(droite)
+    gain = entropie(y_parent) - h
+    print(f"seuil <= {seuil}")
+    print(f"  gauche={gauche.tolist()} droite={droite.tolist()}")
+    print(f"  Gini pondéré={g:.4f}  Gain info={gain:.4f}")
+```
+
+Le meilleur seuil est celui qui produit les enfants les plus purs, donc la plus faible impureté pondérée (ou le plus grand gain d'information).
+
+### Comment l'arbre choisit un seuil
+
+En pratique, pour une variable numérique, l'algorithme trie les valeurs distinctes et teste les milieux entre valeurs consécutives. Pour chaque split candidat, il calcule l'impureté pondérée des deux enfants. La complexité est d'environ `O(n_features * n * log(n))` par niveau, ce qui rend les arbres rapides à entraîner. L'inférence est encore plus rapide : `O(profondeur)` par prédiction.
+
+Le paramètre `min_samples_split` empêche de chercher un split quand un nœud contient trop peu d'exemples.
+
+## Visualiser et lire un arbre
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier, plot_tree, export_text
+
+data = load_breast_cancer()
+X_train, X_test, y_train, y_test = train_test_split(
+    data.data, data.target, test_size=0.3, random_state=42, stratify=data.target)
+
+arbre = DecisionTreeClassifier(max_depth=3, random_state=42)
+arbre.fit(X_train, y_train)
+
+print(f"Score train : {arbre.score(X_train, y_train):.4f}")
+print(f"Score test  : {arbre.score(X_test, y_test):.4f}")
+print(f"Profondeur  : {arbre.get_depth()}")
+print(f"Feuilles    : {arbre.get_n_leaves()}")
+print()
+print("Règles (extrait) :")
+print(export_text(arbre, feature_names=list(data.feature_names), max_depth=2))
+
+fig, ax = plt.subplots(figsize=(14, 7))
+plot_tree(arbre, feature_names=list(data.feature_names),
+          class_names=list(data.target_names),
+          filled=True, rounded=True, fontsize=8, ax=ax)
+ax.set_title("Arbre de décision (profondeur maximale 3)")
+plt.tight_layout()
+plt.show()
+```
+
+Pour lire un chemin : partez de la racine, répondez à chaque test, descendez jusqu'à une feuille. La feuille indique la classe majoritaire et la distribution des échantillons.
+
+<Callout type="tip">
+
+Limitez la profondeur à 3 ou 4 pour une figure lisible. Un arbre profond peut être performant, mais il devient impossible à expliquer visuellement.
+
+</Callout>
+
+## Contrôler la complexité et éviter le surapprentissage
+
+### Le problème de l'arbre non contraint
+
+Un arbre sans contrainte peut grandir jusqu'à mémoriser chaque point d'entraînement. Il obtient alors une exactitude parfaite en apprentissage, mais généralise mal.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import pandas as pd
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = make_classification(n_samples=800, n_features=20, n_informative=6,
+                           n_redundant=4, flip_y=0.08, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+configs = [
+    ('Non contraint', dict(random_state=42)),
+    ('max_depth=3', dict(max_depth=3, random_state=42)),
+    ('max_depth=5', dict(max_depth=5, random_state=42)),
+    ('min_samples_leaf=20', dict(min_samples_leaf=20, random_state=42)),
+]
+rows = []
+for nom, params in configs:
+    m = DecisionTreeClassifier(**params)
+    m.fit(X_train, y_train)
+    rows.append({
+        'modele': nom,
+        'train': round(m.score(X_train, y_train), 4),
+        'test': round(m.score(X_test, y_test), 4),
+        'profondeur': m.get_depth(),
+        'feuilles': m.get_n_leaves()
+    })
+print(pd.DataFrame(rows).to_string(index=False))
+```
+
+L'arbre non contraint atteint souvent 1,000 en entraînement mais perd en test. C'est la signature classique du surapprentissage.
+
+### Hyperparamètres importants
+
+| Paramètre | Effet | Intuition |
+| --- | --- | --- |
+| `max_depth` | Limite la profondeur | Le levier le plus simple |
+| `min_samples_split` | Minimum pour diviser un nœud | Évite les splits sur trop peu d'exemples |
+| `min_samples_leaf` | Minimum d'exemples par feuille | Rend les feuilles plus stables |
+| `max_features` | Nombre de variables testées par split | Ajoute de l'aléatoire (utile en ensemble) |
+| `max_leaf_nodes` | Nombre maximal de feuilles | Contrôle direct la taille |
+| `ccp_alpha` | Pénalité de complexité | Sert au post élagage |
+
+Le `min_samples_leaf` est particulièrement utile : il garantit qu'une probabilité de feuille repose sur un effectif suffisant.
+
+### Post élagage par coût complexité
+
+Le pré élagage limite la croissance pendant la construction. Le post élagage construit un grand arbre puis le simplifie. Scikit learn implémente le minimal cost complexity pruning.
+
+L'idée : on minimise `R_alpha(T) = R(T) + alpha * |T|`, où `R(T)` est l'erreur de l'arbre et `|T|` le nombre de feuilles. Plus `alpha` est grand, plus l'arbre est pénalisé pour sa taille.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = make_classification(n_samples=800, n_features=20, n_informative=6,
+                           n_redundant=4, flip_y=0.08, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42, stratify=y)
+
+# Arbre complet puis chemin de pruning
+complet = DecisionTreeClassifier(random_state=42)
+path = complet.cost_complexity_pruning_path(X_train, y_train)
+ccp_alphas = path.ccp_alphas[:-1]  # le dernier donne un arbre trivial
+impurities = path.impurities[:-1]
+
+# On teste un sous ensemble d'alphas pour rester rapide
+idx = np.linspace(0, len(ccp_alphas) - 1, 15, dtype=int)
+alphas = ccp_alphas[idx]
+
+train_scores = []
+test_scores = []
+for alpha in alphas:
+    m = DecisionTreeClassifier(random_state=42, ccp_alpha=float(alpha))
+    m.fit(X_train, y_train)
+    train_scores.append(m.score(X_train, y_train))
+    test_scores.append(m.score(X_test, y_test))
+
+best = alphas[int(np.argmax(test_scores))]
+print(f"Meilleur alpha parmi les candidats : {best:.6f}")
+print(f"Score test max : {max(test_scores):.4f}")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(alphas, train_scores, marker='o', color='#4f75ff', label='Score train')
+ax.plot(alphas, test_scores, marker='o', color='#6439ff', label='Score test')
+ax.axvline(best, color='#00ccdd', linestyle='--', label='Meilleur alpha')
+ax.set_title("Post élagage : score selon ccp_alpha")
+ax.set_xlabel("ccp_alpha")
+ax.set_ylabel("Exactitude")
+ax.legend()
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+Cette courbe aide à choisir un compromis : un arbre plus petit, plus lisible et souvent meilleur en généralisation.
+
+## Avantages et limites
+
+### Avantages
+
+- **Interprétabilité** : règles lisibles, chemin explicable.
+- **Peu de préparation** : pas besoin de mise à l'échelle des variables.
+- **Gère les relations non linéaires** et les interactions automatiquement.
+- **Rapide** en inférence.
+
+Le point sur la mise à l'échelle est facile à vérifier :
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = make_classification(n_samples=600, n_features=6, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)
+
+arbre = DecisionTreeClassifier(max_depth=4, random_state=42).fit(X_train, y_train)
+scaler = StandardScaler()
+Xs_train = scaler.fit_transform(X_train)
+Xs_test = scaler.transform(X_test)
+arbre_s = DecisionTreeClassifier(max_depth=4, random_state=42).fit(Xs_train, y_train)
+
+print(f"Score sans mise à l'échelle : {arbre.score(X_test, y_test):.4f}")
+print(f"Score avec mise à l'échelle : {arbre_s.score(Xs_test, y_test):.4f}")
+print("Conclusion : pour un arbre, la mise à l'échelle ne change rien.")
+```
+
+### Limites
+
+- **Instabilité** : une petite variation des données peut changer l'arbre.
+- **Frontières axis parallèles** : l'arbre découpe en rectangles parallèles aux axes, ce qui est maladroit pour une frontière diagonale ou circulaire.
+- **Biais vers les variables à forte cardinalité** : beaucoup de seuils candidats.
+- **Difficile sur des relations linéaires pures** où un modèle linéaire suffit.
+
+### Instabilité illustrée
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = make_classification(n_samples=400, n_features=10, n_informative=5,
+                           random_state=42)
+rng = np.random.default_rng(0)
+idx1 = rng.choice(len(X), size=int(0.9 * len(X)), replace=False)
+idx2 = rng.choice(len(X), size=int(0.9 * len(X)), replace=False)
+
+a1 = DecisionTreeClassifier(max_depth=4, random_state=42).fit(X[idx1], y[idx1])
+a2 = DecisionTreeClassifier(max_depth=4, random_state=42).fit(X[idx2], y[idx2])
+
+print("Feature racine échantillon 1 :", a1.tree_.feature[0])
+print("Feature racine échantillon 2 :", a2.tree_.feature[0])
+print("Même racine ?", a1.tree_.feature[0] == a2.tree_.feature[0])
+```
+
+Deux sous échantillons très proches peuvent produire des arbres différents. Cette instabilité motive les forêts aléatoires.
+
+### Frontière en rectangles
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_moons
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = make_moons(n_samples=400, noise=0.25, random_state=42)
+arbre = DecisionTreeClassifier(max_depth=4, random_state=42).fit(X, y)
+
+xx, yy = np.meshgrid(np.linspace(X[:,0].min()-0.5, X[:,0].max()+0.5, 300),
+                     np.linspace(X[:,1].min()-0.5, X[:,1].max()+0.5, 300))
+Z = arbre.predict(np.c_[xx.ravel(), yy.ravel()]).reshape(xx.shape)
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.contourf(xx, yy, Z, alpha=0.25, cmap='coolwarm')
+ax.scatter(X[y==0, 0], X[y==0, 1], s=15, color='#4f75ff', label='Classe 0')
+ax.scatter(X[y==1, 0], X[y==1, 1], s=15, color='#00ccdd', label='Classe 1')
+ax.set_title("Frontière en escalier d'un arbre de décision")
+ax.set_xlabel("x1")
+ax.set_ylabel("x2")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+La frontière est faite de marches d'escalier. Cela fonctionne, mais ce n'est pas naturel pour des formes courbes.
+
+## Arbres de régression
+
+Un arbre peut aussi prédire une valeur numérique. Dans une feuille, la prédiction est la moyenne des valeurs cibles des exemples présents dans la feuille.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.tree import DecisionTreeRegressor
+
+rng = np.random.default_rng(42)
+X = np.sort(rng.uniform(0, 6, 120))
+y = np.sin(X) + rng.normal(0, 0.2, size=X.shape)
+X = X.reshape(-1, 1)
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.scatter(X, y, s=15, color='#4f75ff', alpha=0.5, label='Données bruitées')
+x_plot = np.linspace(0, 6, 400).reshape(-1, 1)
+for depth, color, style in [(2, '#00ccdd', '--'), (3, '#6439ff', '-'), (None, '#999999', ':')]:
+    reg = DecisionTreeRegressor(max_depth=depth, random_state=42).fit(X, y)
+    pred = reg.predict(x_plot)
+    nom = f'profondeur {depth}' if depth else 'sans limite'
+    ax.plot(x_plot, pred, color=color, linestyle=style, linewidth=2, label=nom)
+ax.set_title("Arbre de régression : prédiction en escalier")
+ax.set_xlabel("x")
+ax.set_ylabel("y")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+On voit une fonction en escalier. Plus l'arbre est profond, plus il suit le bruit.
+
+### Vérifier la prédiction moyenne d'une feuille
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.tree import DecisionTreeRegressor
+
+rng = np.random.default_rng(42)
+X = np.linspace(0, 10, 100).reshape(-1, 1)
+y = 2 * X.ravel() + rng.normal(0, 1, 100)
+
+reg = DecisionTreeRegressor(max_depth=2, random_state=42).fit(X, y)
+feuilles = reg.apply(X)
+# Vérifier une feuille
+feuille_id = feuilles[0]
+mask = feuilles == feuille_id
+moyenne = y[mask].mean()
+pred = reg.predict(X[:1])[0]
+print(f"Feuille id : {feuille_id}")
+print(f"Moyenne des y dans la feuille : {moyenne:.4f}")
+print(f"Prédiction du modèle          : {pred:.4f}")
+```
+
+La prédiction d'une feuille est bien la moyenne des cibles d'entraînement tombées dans cette feuille.
+
+## Pièges classiques et bonnes pratiques
+
+Les erreurs fréquentes avec les arbres :
+
+- Laisser `max_depth=None` par défaut et croire que le score train parfait est une bonne nouvelle.
+- Lire un arbre trop profond : au delà de quelques niveaux, il devient illisible.
+- Oublier de fixer `random_state` lors des comparaisons.
+- Utiliser un seul arbre quand la stabilité est importante.
+
+<Callout type="warn">
+
+Un score d'entraînement de 1,000 sur un arbre non contraint est presque toujours un signal de surapprentissage, pas un signe de succès. Vérifiez toujours le score sur un jeu de test.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Élément | Rôle | Exemple sklearn |
+| --- | --- | --- |
+| Gini | Mesurer l'impureté d'un nœud | `DecisionTreeClassifier(criterion='gini')` |
+| Entropie | Mesurer le désordre / gain d'information | `criterion='entropy'` |
+| `max_depth` | Limiter la complexité | `DecisionTreeClassifier(max_depth=4)` |
+| `ccp_alpha` | Post élagage par coût complexité | `cost_complexity_pruning_path(X, y)` |
+| `plot_tree` | Visualiser les règles | `plot_tree(model, filled=True)` |
+| `DecisionTreeRegressor` | Prédire une valeur numérique | `DecisionTreeRegressor(max_depth=3)` |
+
+Les points essentiels à retenir :
+
+- Un arbre apprend une suite de règles `si ... alors ...` faciles à expliquer.
+- Gini et entropie mesurent la pureté des nœuds.
+- Sans contrainte, un arbre surapprend très vite.
+- Le post élagage avec `ccp_alpha` aide à trouver une taille raisonnable.
+- L'instabilité des arbres justifie les méthodes d'ensemble du chapitre suivant.
+
+À la fin de ce chapitre, vous savez entraîner, lire, régulariser et critiquer un arbre de décision. Vous êtes prêt à découvrir comment combiner plusieurs arbres dans une forêt aléatoire.
+
+## Exercices d'application
+
+<Exercise
+  n="1"
+  title="Lire un arbre"
+  level="Échauffement"
+>
+
+Entraînez un `DecisionTreeClassifier` de profondeur 2 sur `load_iris` (deux premières variables seulement pour simplifier). Affichez les règles avec `export_text` et indiquez le nombre de feuilles.
+
+</Exercise>
+
+<Solution>
+
+On limite volontairement la profondeur et le nombre de variables pour obtenir des règles lisibles.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+from sklearn.datasets import load_iris
+from sklearn.tree import DecisionTreeClassifier, export_text
+
+iris = load_iris()
+X = iris.data[:, :2]
+y = iris.target
+arbre = DecisionTreeClassifier(max_depth=2, random_state=42).fit(X, y)
+print(export_text(arbre, feature_names=list(iris.feature_names[:2])))
+print("Nombre de feuilles :", arbre.get_n_leaves())
+```
+
+</Solution>
+
+<Exercise
+  n="2"
+  title="Comparer profondeur et surapprentissage"
+  level="Application"
+>
+
+Sur un jeu `make_classification` bruité, comparez les scores train et test pour `max_depth` valant 2, 4, 6, None. Affichez un tableau clair.
+
+</Exercise>
+
+<Solution>
+
+On observe l'écart train test qui grandit quand la profondeur augmente.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import pandas as pd
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = make_classification(n_samples=800, n_features=20, n_informative=6, n_redundant=4, flip_y=0.1, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)
+rows = []
+for depth in [2, 4, 6, None]:
+    m = DecisionTreeClassifier(max_depth=depth, random_state=42).fit(X_train, y_train)
+    rows.append({'max_depth': str(depth), 'train': round(m.score(X_train, y_train), 4), 'test': round(m.score(X_test, y_test), 4)})
+print(pd.DataFrame(rows).to_string(index=False))
+```
+
+</Solution>
+
+<Exercise
+  n="3"
+  title="Post élagage avec ccp_alpha"
+  level="Approfondissement"
+>
+
+Utilisez `cost_complexity_pruning_path` pour tester plusieurs valeurs de `ccp_alpha` sur un arbre complet. Sélectionnez l'alpha qui donne le meilleur score test parmi vos candidats et affichez la profondeur de l'arbre élagué.
+
+</Exercise>
+
+<Solution>
+
+On récupère le chemin de pruning, on teste quelques alphas, puis on retient le meilleur compromis.
+
+```python
+import warnings
+warnings.filterwarnings('ignore')
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.tree import DecisionTreeClassifier
+
+X, y = make_classification(n_samples=800, n_features=20, n_informative=6, n_redundant=4, flip_y=0.08, random_state=42)
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42, stratify=y)
+path = DecisionTreeClassifier(random_state=42).cost_complexity_pruning_path(X_train, y_train)
+alphas = path.ccp_alphas[:-1]
+alphas = alphas[np.linspace(0, len(alphas)-1, 12, dtype=int)]
+scores = []
+for a in alphas:
+    m = DecisionTreeClassifier(random_state=42, ccp_alpha=float(a)).fit(X_train, y_train)
+    scores.append(m.score(X_test, y_test))
+best = float(alphas[int(np.argmax(scores))])
+best_model = DecisionTreeClassifier(random_state=42, ccp_alpha=best).fit(X_train, y_train)
+print(f"Meilleur alpha : {best:.6f}")
+print(f"Score test      : {best_model.score(X_test, y_test):.4f}")
+print(f"Profondeur      : {best_model.get_depth()}")
+```
+
+</Solution>

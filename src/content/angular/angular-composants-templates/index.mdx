@@ -162,6 +162,45 @@ Utilisez des éléments HTML natifs et des libellés explicites pour les interac
 Préférez des noms d'inputs qui décrivent les données et des outputs qui décrivent l'événement émis, comme `livre` et `supprimer`. Le parent reste responsable de la mutation de sa collection.
 </Callout>
 
+## Comprendre le flux d'un composant
+
+Un composant associe un état TypeScript à une vue HTML. Le template affiche une projection de cet état et transmet les actions de l'utilisateur à des méthodes. L'interface doit donc rester une conséquence de l'état, plutôt qu'un assemblage de modifications DOM manuelles.
+
+Un composant parent passe une donnée à l'enfant avec un input; l'enfant signale une intention avec un output. L'enfant ne doit pas modifier directement l'objet du parent, car cela rendrait la source du changement difficile à repérer.
+
+```typescript
+import { Component, input, output } from "@angular/core";
+
+@Component({
+  selector: "app-livre-ligne",
+  standalone: true,
+  template: `
+    <span>{{ titre() }}</span>
+    <button type="button" (click)="demandeSuppression.emit()">
+      Retirer
+    </button>
+  `,
+})
+export class LivreLigneComponent {
+  titre = input.required<string>();
+  demandeSuppression = output<void>();
+}
+```
+
+Le composant reçoit un titre obligatoire et émet un événement sans décider lui-même comment supprimer le livre. Le parent possède la collection et applique la règle métier.
+
+### Contre-exemple : modifier une entrée reçue
+
+Si un enfant reçoit un objet `livre` et exécute `livre.titre = '...'`, le parent peut ne pas savoir qu'une modification a eu lieu. Émettez une action ou utilisez une API explicitement mutable lorsque la responsabilité le justifie.
+
+Un événement doit exprimer ce qui vient de se passer ou ce qui est demandé, pas appeler directement une méthode privée du parent. Cette frontière rend l'enfant réutilisable et les tests plus simples.
+
+### État et rendu
+
+Avec un signal, l'état se lit par appel, par exemple `compteur()`. Une mise à jour par `set` ou `update` déclare le changement et informe Angular. Un signal ne signifie pas que chaque objet imbriqué devient automatiquement immuable : remplacez l'objet ou la collection de façon explicite pour rendre la transition observable.
+
+Pour une liste, donnez à chaque élément une identité stable avec `track` dans le contrôle de flux. L'index seul peut associer le mauvais élément à une vue après une insertion ou un tri.
+
 ## Erreurs fréquentes
 
 **Oublier l'appel des signaux**

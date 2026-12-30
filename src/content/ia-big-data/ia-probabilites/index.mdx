@@ -1,0 +1,372 @@
+# Probabilités et lois de probabilité pour la data
+
+## Objectifs pédagogiques
+
+- Formuler les axiomes de Kolmogorov et estimer une probabilité classique par simulation de Monte Carlo avec contrôle de la convergence.
+- Appliquer les règles du contraire, de la réunion, de l'indépendance et de la probabilité conditionnelle, et distinguer indépendance et exclusion mutuelle.
+- Calculer une probabilité a posteriori avec le théorème de Bayes sur un dépistage de maladie rare et vérifier le résultat par simulation vectorisée.
+- Distinguer variable aléatoire discrète et continue, espérance, variance, fonction de masse et fonction de densité.
+- Utiliser les lois de Bernoulli, binomiale, de Poisson, uniforme, normale, exponentielle, log normale et t de Student avec SciPy.
+- Énoncer le théorème central limite, le démontrer sur une loi exponentielle asymétrique et en déduire la loi de décroissance de l'incertitude en fonction de la taille de l'échantillon.
+
+## Prérequis
+
+Ce chapitre prolonge « Statistiques descriptives et indicateurs de dispersion » et mobilise Python, NumPy, SciPy et Matplotlib. La maîtrise de la moyenne, de la variance, des quantiles et des tracés de densité est nécessaire : les lois de probabilité généralisent ces indicateurs empiriques à des modèles mathématiques.
+
+## Expériences aléatoires, axiomes et probabilité classique
+
+Une **expérience aléatoire** est un processus dont le résultat est inconnu à l'avance, bien que l'ensemble des résultats possibles soit connu. Cet ensemble, appelé univers Omega ou ensemble des résultats possibles, est noté `Omega`. Un **événement** est un sous ensemble de cet univers : obtenir un six avec un dé, recevoir plus de 100 appels en une heure. Les **axiomes de Kolmogorov** fondent toute la théorie :
+
+- La probabilité d'un événement est comprise entre 0 et 1.
+- La probabilité de l'événement certain, l'univers entier, vaut 1.
+- Pour une suite d'événements deux à deux incompatibles, la probabilité de leur réunion est la somme de leurs probabilités.
+
+Dans le cas fini où tous les résultats sont équiprobables, la **probabilité classique** est le rapport du nombre de cas favorables au nombre de cas possibles : obtenir un six sur un dé équilibré a probabilité 1 sur 6, soit environ 0,1667. La simulation de Monte Carlo consiste à répéter l'expérience un grand nombre de fois et à observer la fréquence empirique : la loi des grands nombres garantit qu'elle se rapproche de la probabilité théorique lorsque le nombre de tirages augmente.
+
+```python title="monte_carlo_de.py"
+import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(42)
+tirages = rng.integers(1, 7, size=50000)
+reussites = (tirages == 6).cumsum()
+effectifs = np.arange(1, tirages.size + 1)
+frequences = reussites / effectifs
+
+print(f"Après 100 tirages : {frequences[99]:.4f}")
+print(f"Après 10 000 tirages : {frequences[9999]:.4f}")
+print(f"Après 50 000 tirages : {frequences[-1]:.4f}, théorie : {1/6:.4f}")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(effectifs[20:], frequences[20:], color='#6439ff', linewidth=1.2,
+        label="Fréquence empirique")
+ax.axhline(1 / 6, color='#00ccdd', linestyle='--', linewidth=2,
+           label="Probabilité théorique")
+ax.set_xscale('log')
+ax.set_title("Convergence de la fréquence d'un six vers un sixième")
+ax.set_xlabel("Nombre de tirages, échelle logarithmique")
+ax.set_ylabel("Fréquence du six")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+Les premières fluctuations sont importantes, puis la courbe se stabilise autour de la valeur théorique : la simulation ne remplace pas le calcul exact, elle permet de le vérifier et d'apprivoiser l'idée de convergence.
+
+## Règles de calcul et probabilité conditionnelle
+
+Quatre règles suffisent à résoudre la grande majorité des problèmes de probabilité :
+
+- **Contraire** : la probabilité du contraire de A vaut 1 moins `P(A)`.
+- **Réunion** : la probabilité de A ou B vaut `P(A)` plus `P(B)` moins `P(A et B)`, afin de ne pas compter deux fois l'intersection.
+- **Indépendance** : A et B sont indépendants lorsque la probabilité de leur intersection est le produit `P(A) * P(B)`. L'information sur A ne change alors rien à la probabilité de B.
+- **Probabilité conditionnelle** : `P(A sachant B) = P(A et B) / P(B)`, définie pour `P(B)` strictement positif.
+
+L'**exclusion mutuelle** est souvent confondue avec l'indépendance : deux événements incompatibles ne peuvent pas survenir ensemble, donc leur intersection a probabilité nulle ; sauf cas trivial où l'une des probabilités est nulle, ils ne sont **pas** indépendants. Savoir qu'un client est dans la tranche « moins de 20 ans » interdit qu'il soit dans la tranche « plus de 60 ans », et cette information change radicalement la probabilité de l'autre événement.
+
+Le **paradoxe des probabilités de base** illustre la puissance du théorème de Bayes. Imaginons une maladie rare touchant 0,1 % de la population, un test de dépistage positif dans 99 % des cas chez les malades (sensibilité) et négatif dans 99 % des cas chez les personnes saines (spécificité). On cherche la probabilité d'être réellement malade sachant que le test est positif. Par Bayes, ce rapport vaut la probabilité d'un positif chez les malades multipliée par la prévalence, divisée par la probabilité totale d'un positif. Le calcul exact donne environ 9,02 % : sur 1000 tests positifs, la grande majorité provient des 99,9 % de personnes saines, dont 1 % produisent un faux positif.
+
+```python title="bayes_depistage.py"
+import numpy as np
+
+rng = np.random.default_rng(42)
+prevalence = 0.001
+sensibilite = 0.99
+specificite = 0.99
+p_positif = sensibilite * prevalence + (1 - specificite) * (1 - prevalence)
+p_malade_sachant_positif = sensibilite * prevalence / p_positif
+print(f"P(test positif) : {p_positif:.5f}")
+print(f"P(malade sachant positif), Bayes : {p_malade_sachant_positif:.4f}")
+
+n = 1_000_000
+malade = rng.random(n) < prevalence
+positif = np.where(malade, rng.random(n) < sensibilite,
+                   rng.random(n) < (1 - specificite))
+vp = np.sum(malade & positif)
+fp = np.sum((~malade) & positif)
+print(f"Simulation : vrais positifs {vp}, faux positifs {fp}")
+print(f"P(malade sachant positif), simulation : {vp / (vp + fp):.4f}")
+print(f"Tableau 2 par 2 : VP {vp}, FP {fp}, "
+      f"VN {np.sum((~malade) & (~positif))}, FN {np.sum(malade & (~positif))}")
+```
+
+La simulation sur un million d'individus confirme le calcul exact : un test très performant peut encore produire une majorité de faux positifs lorsque la maladie est très rare. C'est la raison pour laquelle les campagnes de dépistage ciblent les populations à risque plutôt que la population générale.
+
+## Variables aléatoires, espérance et densité
+
+Une **variable aléatoire** associe un nombre à chaque résultat de l'expérience. Elle est **discrète** si elle prend un ensemble fini ou dénombrable de valeurs (nombre de six sur trois lancers), **continue** si elle peut prendre toute valeur dans un intervalle (délai d'attente, température).
+
+L'**espérance mathématique** `E[X]` est la moyenne pondérée des valeurs possibles par leurs probabilités pour une variable discrète, et l'intégrale de `x` multiplié par la densité pour une variable continue. Elle représente la valeur moyenne à long terme sur un très grand nombre de répétitions, pas une valeur garantie sur un seul tirage. La **variance** `Var(X)` mesure l'espérance du carré de l'écart à l'espérance ; son unité est le carré de l'unité de `X`, et sa racine carrée est l'écart type.
+
+Pour une variable discrète, la **fonction de masse** `pmf` donne `P(X = x)`. Pour une variable continue, la **fonction de densité** `pdf` ne donne pas directement une probabilité : la probabilité d'un intervalle est l'**aire sous la courbe** entre ses bornes, calculée par intégration avec `scipy.integrate.quad`. En particulier, la probabilité que `X` soit exactement égale à une valeur donnée vaut 0 pour une variable continue, puisqu'un point n'a pas d'aire. La fonction de répartition `cdf` donne `P(X inférieur ou égal à x)` et varie de 0 à 1.
+
+```python title="esperance_integrale.py"
+import numpy as np
+from scipy.integrate import quad
+from scipy.stats import norm
+
+valeurs = np.array([100, -30, -50])
+probabilites = np.array([0.10, 0.60, 0.30])
+esperance = np.sum(valeurs * probabilites)
+variance = np.sum(probabilites * (valeurs - esperance) ** 2)
+
+# Densité d'une loi normale de moyenne 50 et d'écart type 10
+pdf = lambda x: norm.pdf(x, loc=50, scale=10)
+aire_totale, _ = quad(pdf, -np.inf, np.inf)
+prob_intervalle, _ = quad(pdf, 40, 65)
+
+print(f"Espérance du jeu : {esperance:.2f}, écart type : {np.sqrt(variance):.2f}")
+print(f"Aire totale sous la densité : {aire_totale:.6f}")
+print(f"Probabilité entre 40 et 65 : {prob_intervalle:.4f}")
+print(f"Probabilité ponctuelle P(X = 50) : {norm.pdf(50, 50, 10):.5f} est une densité, pas une probabilité")
+```
+
+Le jeu proposé a une espérance négative : un tel jeu est défavorable à long terme même si un gain de 100 apparaît dans la liste des issues. La densité en un point peut dépasser 1 sans contradiction, puisqu'elle n'est pas une probabilité ; seule une aire est bornée par 1.
+
+## Lois discrètes : Bernoulli, binomiale et Poisson
+
+| Loi | Paramètres | Espérance | Variance | Cas d'usage |
+| --- | --- | --- | --- | --- |
+| Uniforme discrète | `n` résultats équiprobables | moyenne des valeurs | dépend des valeurs | Dé équilibré, tirage au sort |
+| Bernoulli `Bern(p)` | `p` | `p` | `p * (1 - p)` | Un seul essai succès ou échec |
+| Binomiale `Bin(n, p)` | `n` essais, `p` | `n * p` | `n * p * (1 - p)` | Conversions sur `n` visites |
+| Poisson `Pois(lambda)` | `lambda` | `lambda` | `lambda` | Appels par heure, incidents rares |
+| Hypergéométrique | population, succès, tirages | proportion times tirages | dépend de la population | Tirages sans remise, contrôle qualité |
+
+La loi **binomiale** compte le nombre de succès sur `n` essais indépendants de même probabilité `p`. Pour une campagne publicitaire de 100 visites avec un taux de conversion de 5 %, nombre moyen de conversions vaut 5 et l'écart type environ 2,18. La loi de **Poisson** modélise le nombre d'événements rares sur une unité de temps ou d'espace, avec un seul paramètre `lambda` qui est à la fois moyenne et variance. Lorsque `n` est grand et `p` petit, `Bin(n, p)` est bien approchée par `Pois(n * p)` : la loi de Poisson est la limite de la loi binomiale pour des événements rares.
+
+La loi **hypergéométrique** diffère de la loi binomiale par l'absence de remise : prélever 10 pièces dans un lot de 100 dont 5 sont défectueuses modifie la probabilité à chaque prélèvement, alors que des tirages avec remise resteraient indépendants.
+
+```python title="lois_discretes.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import binom, poisson, bernoulli
+
+p = 0.05
+n = 100
+k = np.arange(0, 18)
+proba_binom = binom.pmf(k, n, p)
+proba_poisson = poisson.pmf(k, n * p)
+
+print(f"Bernoulli : E {bernoulli.mean(p):.3f}, Var {bernoulli.var(p):.4f}")
+print(f"Binomiale : E {binom.mean(n, p):.2f}, Var {binom.var(n, p):.3f}")
+print(f"Poisson : E {poisson.mean(n * p):.2f}, Var {poisson.var(n * p):.3f}")
+print(f"P(au plus 2 conversions) : {binom.cdf(2, n, p):.4f}")
+print(f"P(exactement 5 conversions) : {binom.pmf(5, n, p):.4f}")
+print(f"Écart maximal Bin contre Pois : {np.max(np.abs(proba_binom - proba_poisson)):.5f}")
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.bar(k, proba_binom, width=0.8, alpha=0.75, color='#6439ff', label="Binomiale")
+ax.plot(k, proba_poisson, 'o-', color='#00ccdd', linewidth=2,
+        markersize=4, label="Poisson approchée")
+ax.set_title("Conversions : loi binomiale et approximation de Poisson")
+ax.set_xlabel("Nombre de conversions")
+ax.set_ylabel("Probabilité")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+## Lois continues : uniforme, normale, exponentielle et t de Student
+
+La loi **uniforme continue** `U(a, b)` attribue une densité constante sur l'intervalle entre `a` et `b`, et zéro ailleurs ; sa moyenne vaut la moitié de la somme `a` plus `b`, et `uniform.cdf` croît linéairement. La **loi normale** `N(mu, sigma carre)` est centrée sur `mu` avec une densité en cloche symétrique. Sa **standardisation** consiste à soustraire `mu` puis à diviser par `sigma`, ce qui ramène toute normale à la normale centrée réduite de moyenne 0 et d'écart type 1. La fonction `norm.ppf` est l'inverse de la fonction de répartition : `norm.ppf(0.975)` vaut environ 1,96, valeur qui fonde les intervalles de confiance à 95 %.
+
+La **loi exponentielle** modélise le temps d'attente entre deux événements d'un processus de Poisson ; sa densité décroît depuis zéro et sa moyenne vaut l'inverse du taux. La **loi log normale** décrit une variable dont le logarithme suit une loi normale, typiquement des revenus ou des durées à queue droite. La **loi t de Student** possède des queues plus épaisses que la normale lorsque les degrés de liberté sont faibles, ce qui tient compte de l'incertitude sur l'estimation de l'écart type dans un petit échantillon ; elle converge vers la normale quand les degrés de liberté augmentent.
+
+```python title="lois_continues.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import norm, uniform, expon, t
+
+print(f"Uniforme : moyenne {uniform.mean(0, 10):.1f}, "
+      f"P(entre 2 et 7) {uniform.cdf(7, 0, 10) - uniform.cdf(2, 0, 10):.3f}")
+for confiance in (0.90, 0.95, 0.99):
+    print(f"Quantile normal à {confiance:.0f} % : {norm.ppf((1 + confiance) / 2):.3f}")
+print(f"Exponentielle, taux 0,2 : moyenne {expon.mean(scale=5):.1f}, "
+      f"P(attente inférieure à 5) {expon.cdf(5, scale=5):.3f}")
+
+x = np.linspace(-5, 5, 400)
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(x, norm.pdf(x), color='#6439ff', linewidth=2.5, label="Normale")
+for df, couleur in [(1, '#00ccdd'), (5, '#4f75ff'), (30, '#7cf5ff')]:
+    ax.plot(x, t.pdf(x, df=df), color=couleur, linestyle='--',
+            label=f"Student, df {df}")
+ax.set_title("Queues de la loi de Student selon les degrés de liberté")
+ax.set_xlabel("Valeur standardisée")
+ax.set_ylabel("Densité")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+À un degré de liberté, la loi de Student a des queues si épaisses que sa variance n'est pas finie ; à 30 degrés de liberté, elle est déjà très proche de la normale. C'est précisément pourquoi les tests statistiques sur petits échantillons utilisent la loi t plutôt que la loi normale.
+
+## Théorème central limite et conséquences pour le Machine Learning
+
+Le **théorème central limite** énonce que la moyenne de `n` variables aléatoires indépendantes et de même loi, d'espérance `mu` et d'écart type `sigma` fini, converge vers une loi normale de moyenne `mu` et d'écart type `sigma` divisé par la racine carrée de `n` lorsque `n` est suffisamment grand, en pratique dès `n >= 30` pour beaucoup de distributions. Le résultat est remarquable : la loi d'origine peut être très asymétrique, la distribution de la moyenne de ses échantillons devient néanmoins gaussienne.
+
+La démonstration ci dessous part d'une loi exponentielle fortement asymétrique de moyenne 5, puis tire 20 000 moyennes d'échantillons de tailles 2, 5, 30 et 100. La courbe normale théorique est superposée à chaque histogramme, et l'écart type mesuré est comparé à la prédiction `5 / sqrt(n)`.
+
+```python title="theoreme_central_limite.py"
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import norm
+
+rng = np.random.default_rng(42)
+mu, sigma = 5.0, 5.0
+tailles = [2, 5, 30, 100]
+repetitions = 20000
+
+fig, axes = plt.subplots(2, 2, figsize=(9, 5))
+for ax, n in zip(axes.ravel(), tailles):
+    echantillons = rng.exponential(scale=sigma, size=(repetitions, n))
+    moyennes = echantillons.mean(axis=1)
+    ecart_theorique = sigma / np.sqrt(n)
+    ax.hist(moyennes, bins=40, density=True, color='#4f75ff',
+            edgecolor='white', alpha=0.8)
+    grille = np.linspace(moyennes.min(), moyennes.max(), 200)
+    ax.plot(grille, norm.pdf(grille, loc=mu, scale=ecart_theorique),
+            color='#6439ff', linewidth=2.5)
+    ax.set_title(f"Taille n {n}, écart type mesuré {moyennes.std():.3f}")
+    ax.set_xlabel("Moyenne de l'échantillon")
+    ax.set_ylabel("Densité")
+    print(f"n {n:3d} : écart type mesuré {moyennes.std():.3f}, "
+          f"théorie {ecart_theorique:.3f}")
+plt.tight_layout()
+plt.show()
+```
+
+Les valeurs mesurées collent à la prédiction en `1 / sqrt(n)`. Ce lien a une conséquence pratique directe en Machine Learning : les résidus d'une régression linéaire sont souvent modélisés par une loi normale, en s'appuyant sur le fait qu'une erreur totale résulte de la somme de nombreuses petites causes indépendantes. Il fixe aussi le **coût de la précision** : pour diviser l'incertitude d'une estimation par 2, il faut multiplier la taille de l'échantillon par 4 ; pour la diviser par 10, il faut cent fois plus de données.
+
+## Pièges classiques et bonnes pratiques
+
+- Confondre indépendance et exclusion mutuelle : deux événements incompatibles avec des probabilités non nulles ne peuvent jamais être indépendants.
+- Oublier la prévalence dans un dépistage : une sensibilité de 99 % ne signifie pas une probabilité de 99 % d'être malade après un test positif lorsque la maladie est rare.
+- Lire la valeur d'une densité `pdf` comme une probabilité : seule une aire sous la densité est une probabilité, et `P(X = x)` vaut 0 pour une variable continue.
+- Confondre `pdf` et `pmf` : la première s'intègre, la seconde s'additionne.
+- Appliquer la loi binomiale à des tirages sans remise : la loi hypergéométrique s'impose dès que les tirages modifient la composition du lot.
+- croire que le théorème central limite rend les **données** normales : il porte sur la distribution de la **moyenne** d'un grand nombre d'observations, pas sur la loi d'origine.
+
+<Callout type="warn">
+La probabilité d'un test positif n'est pas la probabilité d'être malade. Le théorème de Bayes impose de combiner la sensibilité, la spécificité et la prévalence ; négliger cette dernière est une erreur fréquente en analyse de risque et en contrôle qualité.
+</Callout>
+
+<Callout type="tip">
+Fixez toujours la graine avec `np.random.default_rng(42)` avant une simulation, et comparez systématiquement la fréquence simulée au résultat théorique : c'est le moyen le plus sûr de détecter une erreur de paramétrage de loi.
+</Callout>
+
+## Résumé du chapitre
+
+| Notion ou fonction | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| Probabilité classique | Cas favorables sur cas possibles | `1 / 6` |
+| Réunion | Évite le double comptage | somme de `P(A)` et `P(B)` moins `P(A et B)` |
+| Indépendance | Intersection égale au produit | `P(A et B) = P(A) * P(B)` |
+| Bayes | Actualise une croyance avec une preuve | `sensibilite * prevalence / p_positif` |
+| `rng.integers` | Tirages discrètes reproductibles | `rng.integers(1, 7, 50000)` |
+| `binom.pmf` | Masse de la loi binomiale | `binom.pmf(5, 100, 0.05)` |
+| `poisson.pmf` | Masse de la loi de Poisson | `poisson.pmf(3, 5)` |
+| `norm.cdf` et `norm.ppf` | Probabilité cumulée et quantile | `norm.ppf(0.975)` |
+| `quad` | Intégrale d'une densité | `quad(pdf, 40, 65)` |
+| `t.pdf` | Densité de Student à queues épaisses | `t.pdf(x, df=5)` |
+
+Points essentiels à retenir :
+
+- Les axiomes de Kolmogorov et les règles de réunion, de contraire et de conditionnement suffisent à structurer tout raisonnement probabiliste.
+- Le théorème de Bayes corrige l'intuition lorsque l'événement recherché est rare : l'avant du test compte autant que la qualité du test.
+- Une densité continue s'intègre sur un intervalle ; une masse discrète s'additionne sur des points.
+- Le théorème central limite explique la place de la loi normale en statistique et impose une croissance quadratique du volume de données pour gagner un facteur deux en précision.
+
+Le livrable de ce chapitre est un **Simulateur de lois de probabilité**. À l'issue de ce module, vous savez modéliser un aléa par une loi adaptée, calculer une probabilité exacte ou par Monte Carlo, interpréter un quantile et anticiper l'effet de la taille de l'échantillon sur l'incertitude.
+
+## Exercices d'application
+
+<Exercise n="1" title="Deux lancers de dé et probabilité conditionnelle" level="Échauffement">
+
+On lance deux dés équilibrés. Calculez exactement puis par simulation de 200 000 tirages la probabilité que la somme vaille 8, la probabilité que le premier dé donne 3 sachant que la somme vaut 8, et vérifiez si les événements « premier dé égal à 3 » et « somme égale à 8 » sont indépendants.
+
+</Exercise>
+
+<Solution>
+
+Sur 36 couples possibles, la somme 8 apparaît dans 5 cas : (2, 6), (3, 5), (4, 4), (5, 3) et (6, 2). Parmi ces 5 cas, un seul a le premier dé égal à 3, donc la probabilité conditionnelle vaut 1 sur 5, alors que la probabilité marginale du premier dé égal à 3 vaut 1 sur 6 : les deux événements ne sont pas indépendants.
+
+```python title="correction_1.py"
+import numpy as np
+
+rng = np.random.default_rng(42)
+n = 200000
+d1 = rng.integers(1, 7, n)
+d2 = rng.integers(1, 7, n)
+somme_huit = (d1 + d2) == 8
+premier_trois = d1 == 3
+
+print(f"Somme 8 : exact {5/36:.4f}, simulé {somme_huit.mean():.4f}")
+print(f"Premier dé 3 sachant somme 8 : exact {1/5:.4f}, "
+      f"simulé {np.mean(premier_trois[somme_huit]):.4f}")
+print(f"P(premier dé 3) : {premier_trois.mean():.4f}")
+print(f"P(les deux) simulé : {np.mean(premier_trois & somme_huit):.4f}, "
+      f"produit des marginales : {premier_trois.mean() * somme_huit.mean():.4f}")
+```
+
+La probabilité de l'intersection ne coïncide pas avec le produit des probabilités marginales : les deux événements sont conditionnellement liés, sans être incompatibles.
+</Solution>
+
+<Exercise n="2" title="Appels entrants et approximation de Poisson" level="Application">
+
+Un centre d'appels reçoit en moyenne 6 appels par heure. Modélisez ce nombre par une loi de Poisson et calculez la probabilité de recevoir exactement 4 appels, au plus 2 appels et plus de 10 appels en une heure. Comparez ensuite ces résultats à une loi binomiale sur 600 minutes avec une probabilité d'appel de 0,01 par minute, et commentez l'écart.
+
+</Exercise>
+
+<Solution>
+
+La loi binomiale sur 600 essais de probabilité 0,01 a la même moyenne 6 que la loi de Poisson de paramètre 6. La différence entre les deux modèles reste faible car `n` est grand et `p` petit, ce qui valide l'approximation des événements rares.
+
+```python title="correction_2.py"
+import numpy as np
+from scipy.stats import poisson, binom
+
+lam = 6.0
+p_exact_4 = poisson.pmf(4, lam)
+p_au_plus_2 = poisson.cdf(2, lam)
+p_plus_10 = 1 - poisson.cdf(10, lam)
+
+print(f"Poisson : P(exactement 4) {p_exact_4:.4f}")
+print(f"Poisson : P(au plus 2) {p_au_plus_2:.4f}")
+print(f"Poisson : P(plus de 10) {p_plus_10:.4f}")
+for k in (4, 5, 8):
+    print(f"k {k} : Poisson {poisson.pmf(k, lam):.4f}, "
+          f"Binomiale {binom.pmf(k, 600, 0.01):.4f}")
+print(f"Écart maximal sur 0 à 20 : "
+      f"{np.max(np.abs(poisson.pmf(np.arange(21), lam) - binom.pmf(np.arange(21), 600, 0.01))):.5f}")
+```
+
+L'écart maximal reste inférieur à quelques millièmes : l'approximation de Poisson est ici excellente et permet de raisonner avec un seul paramètre.
+</Solution>
+
+<Exercise n="3" title="Intervalle de confiance et taille d'échantillon" level="Approfondissement">
+
+Une mesure suit une loi normale de moyenne 100 et d'écart type 15. Pour des tailles d'échantillon 10, 40, 160 et 640, calculez par simulation de 10 000 moyennes l'écart type empirique de la moyenne et la proportion de moyennes situées dans l'intervalle de plus ou moins 1,96 fois l'écart type théorique de la moyenne. Vérifiez que la largeur de cet intervalle diminue comme l'inverse de la racine carrée de la taille.
+
+</Exercise>
+
+<Solution>
+
+D'après le théorème central limite, la moyenne d'un échantillon de taille `n` suit une normale d'écart type `15 / sqrt(n)`. L'intervalle de plus ou moins 1,96 écarts types doit contenir environ 95 % des moyennes simulées, quelle que soit la taille, tandis que sa largeur se réduit d'un facteur 2 à chaque fois que `n` est multiplié par 4.
+
+```python title="correction_3.py"
+import numpy as np
+
+rng = np.random.default_rng(42)
+mu, sigma = 100.0, 15.0
+for n in (10, 40, 160, 640):
+    moyennes = rng.normal(mu, sigma, size=(10000, n)).mean(axis=1)
+    ecart_theo = sigma / np.sqrt(n)
+    demi_largeur = 1.96 * ecart_theo
+    couverture = np.mean(np.abs(moyennes - mu) <= demi_largeur) * 100
+    print(f"n {n:3d} : écart type {moyennes.std():.3f} (théorie {ecart_theo:.3f}), "
+          f"demi-largeur {demi_largeur:.3f}, couverture {couverture:.2f} %")
+```
+
+La couverture reste proche de 95 % pour chaque taille, mais la demi-largeur passe de 9,29 à 1,16 lorsque l'effectif est multiplié par 64 : la précision gagnée suit exactement la loi en `1 / sqrt(n)`.
+</Solution>

@@ -91,6 +91,49 @@ Utilisez `gdb` ou `lldb` pour examiner un arrêt et une pile d'appels. Les comma
 Un build propre depuis un nouveau dossier est une vérification importante : il révèle les dépendances cachées vers des artefacts anciens présents dans votre répertoire de travail.
 </Callout>
 
+## Tester un comportement, pas une implémentation
+
+Un test décrit un résultat observable. Il doit réussir quand le contrat est respecté et échouer lorsque le comportement est incorrect. Un test qui vérifie seulement que la méthode appelée est la méthode prévue peut rester vert alors que l'utilisateur reçoit une mauvaise valeur.
+
+Pour une fonction de recherche, couvrez au moins :
+
+| Cas | Résultat attendu |
+| --- | --- |
+| Clé présente au début | Retourne l'élément correspondant |
+| Clé présente à la fin | Retourne le bon élément |
+| Clé absente | Signale clairement l'absence |
+| Collection vide | Ne déréférence aucun élément |
+| Deux clés identiques | Respecte la règle de doublon documentée |
+
+Une seule donnée « typique » ne couvre ni les bornes, ni les erreurs, ni l'absence.
+
+### Tests déterministes
+
+Un test est déterministe lorsque les mêmes entrées produisent le même résultat. Évitez de dépendre d'une vraie horloge, d'un service réseau ou d'un fichier laissé par un ancien test. Injectez une dépendance contrôlable ou utilisez un dossier temporaire nettoyé après chaque scénario.
+
+```cpp
+#include <cassert>
+
+int additionner(int a, int b)
+{
+    return a + b;
+}
+
+int main()
+{
+    assert(additionner(2, 3) == 5);
+    assert(additionner(-2, 2) == 0);
+}
+```
+
+`assert` est utile pour une démonstration rapide, mais peut être désactivé avec `NDEBUG`. Dans un projet, choisissez un framework de tests dont les assertions restent actives dans la configuration utilisée.
+
+### Contre-exemple : test qui partage son état
+
+Si le test B passe uniquement parce que le test A a créé un fichier, l'ordre d'exécution influence le résultat. Chaque test doit préparer les données dont il a besoin et nettoyer ses ressources. Relancez un test seul, puis la suite entière; les deux doivent produire le même verdict.
+
+Les sanitizers et le débogueur trouvent des défauts mémoire et des chemins d'exécution, mais ne remplacent pas les assertions métier. Une absence de crash ne démontre pas qu'un calcul est correct.
+
 ## Erreurs fréquentes
 
 **Construire depuis un ancien dossier configuré**

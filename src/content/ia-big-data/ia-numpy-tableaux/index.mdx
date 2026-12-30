@@ -1,0 +1,350 @@
+# NumPy : création et structure des tableaux
+
+## Objectifs pédagogiques
+
+- Expliquer pourquoi un tableau homogène et contigu en mémoire surpasse une liste Python imbriquée pour le calcul numérique.
+- Construire des tableaux à partir de listes, de suites régulières et de matrices spéciales avec `np.array`, `np.arange`, `np.linspace`, `np.eye` et `np.diag`.
+- Générer des grilles de coordonnées avec `np.meshgrid` et des tirages aléatoires reproductibles avec `np.random.default_rng`.
+- Inspecter `ndim`, `shape`, `size`, `dtype`, `itemsize` et `nbytes`, et anticiper les débordements d'entiers.
+- Convertir des types avec `astype` et `np.can_cast` sans perte involontaire d'information.
+- Modifier la forme d'un tableau avec `reshape`, `flatten`, `ravel`, `transpose`, `np.newaxis`, `np.expand_dims` et `np.squeeze`.
+- Assembler des tableaux avec `np.concatenate`, `np.vstack`, `np.hstack` et distinguer `resize` de `reshape`.
+
+## Prérequis
+
+Vous devez maîtriser les listes Python, les boucles `for`, les fonctions et l'installation d'un environnement isolé présentée dans Environnement de travail data et notebooks Jupyter. Ce chapitre introduit la brique de calcul sur laquelle reposeront les modules suivants : NumPy : indexation, découpage et masques, NumPy : vectorisation, broadcasting et algèbre linéaire, ainsi que les traitements Pandas. Les exemples utilisent NumPy 2.4 et un générateur aléatoire moderne à graine fixe.
+
+## Pourquoi NumPy et l'objet ndarray
+
+Python est un langage interprété et dynamiquement typé. Une liste de nombres ne stocke pas directement les valeurs : elle stocke des références vers des objets Python `int` ou `float`, chacun portant son propre en-tête de type, son compteur de références et sa valeur. Pour additionner deux listes de 200 000 nombres, l'interpréteur doit résoudre le type de chaque paire d'objets, appeler la méthode d'addition correspondante et créer un nouvel objet Python pour chaque résultat. Le surcoût est considérable.
+
+Un `ndarray` (tableau N dimensions) stocke des éléments tous du même type dans un bloc de mémoire contigu. La forme du tableau, le type des éléments et le pas entre deux éléments sont décrits une seule fois dans une structure de métadonnées. Les opérations sont alors déléguées à des boucles compilées en C qui parcourent la mémoire linéairement, avec un accès cache favorable et une possibilité de vectorisation matérielle SIMD.
+
+| Caractéristique | Liste Python imbriquée | Tableau NumPy `ndarray` |
+| --- | --- | --- |
+| Type des éléments | Hétérogène, vérifié à l'exécution | Homogène, imposé par `dtype` |
+| Stockage | Références dispersées vers des objets | Bloc contigu de valeurs brutes |
+| Empreinte mémoire | Élevée pour les petits nombres | Proche de la taille brute des données |
+| Vitesse de calcul | Boucle d'interprétation Python | Boucle compilée et vectorisée |
+| Opérations | Méthodes et compréhensions | Opérations vectorielles et ufuncs |
+
+L'exemple suivant matérialise l'écart de mémoire et de temps sur une somme simple. Le tableau occupe nettement moins d'octets que la liste équivalente et le calcul vectorisé s'exécute beaucoup plus vite.
+
+```python title="ndarray_ou_liste.py"
+import time
+import numpy as np
+
+n = 200000
+liste = list(range(n))
+depart = time.perf_counter()
+total_liste = sum(liste)
+duree_liste = time.perf_counter() - depart
+
+tableau = np.arange(n, dtype=np.int64)
+depart = time.perf_counter()
+total_tableau = tableau.sum()
+duree_tableau = time.perf_counter() - depart
+
+print(f"Mémoire liste : {liste.__sizeof__() + n * 28} octets environ")
+print(f"Mémoire ndarray : {tableau.nbytes} octets")
+print(f"Somme identique : {total_liste == total_tableau}")
+print(f"Durée liste : {duree_liste:.5f} s, durée NumPy : {duree_tableau:.5f} s")
+print(f"Accélération : {duree_liste / duree_tableau:.0f} fois")
+```
+
+Le gain explique pourquoi toute la pile scientifique Python construit ses données sur `ndarray` plutôt que sur des listes imbriquées.
+
+## Créer des tableaux : depuis des listes, suites et matrices spéciales
+
+La fonction `np.array` convertit une liste ou une liste de listes en tableau. La régularité des dimensions est obligatoire : si une ligne contient moins d'éléments que les autres, NumPy 2.4 signale une erreur de forme irrégulière. Le paramètre `dtype` fixe explicitement le type storage, ce qui évite les surprises liées à l'inférence automatique.
+
+Les fonctions `np.zeros`, `np.ones` et `np.full` créent un tableau de forme donnée rempli respectivement de zéros, de uns ou d'une valeur constante. `np.empty` alloue la mémoire sans l'initialiser : c'est le choix le plus rapide lorsque chaque élément sera écrasé aussitôt après, mais lire un tableau non initialisé produit des valeurs imprévisibles. Les variantes `np.zeros_like` et `np.ones_like` reprennent la forme et le type d'un tableau existant.
+
+Pour les suites régulières, `np.arange(depart, arrivee, pas)` suit la logique de `range` et exclut la borne supérieure. Un pas flottant expose à des erreurs d'arrondi cumulées : la valeur attendue peut manquer ou un élément supplémentaire peut apparaître. Lorsque le nombre exact de points prime, par exemple pour échantillonner un axe de graphique entre 0 et 1, on préfère `np.linspace(depart, arrivee, num)` dont le paramètre `endpoint=True` inclut la borne finale et `endpoint=False` l'exclut.
+
+```python title="creations_tableaux.py"
+import numpy as np
+
+depuis_liste = np.array([[1, 2, 3], [4, 5, 6]])
+zeros = np.zeros((2, 3), dtype=np.float64)
+plein = np.full((2, 2), 7, dtype=np.int32)
+suite = np.arange(0, 1, 0.2)
+grille = np.linspace(0, 1, 5)
+grille_exclusive = np.linspace(0, 1, 5, endpoint=False)
+
+print("Depuis liste :", depuis_liste.shape, depuis_liste.dtype)
+print("Zéros :", zeros.shape, "Plein :", plein.ravel().tolist())
+print("arange(0, 1, 0.2) :", np.round(suite, 6))
+print("linspace inclusif :", np.round(grille, 3))
+print("linspace exclusif :", np.round(grille_exclusive, 3))
+print("Identité :")
+print(np.eye(3, dtype=int))
+print("Diagonale extraite :", np.diag(np.eye(3, dtype=int)))
+```
+
+```output
+Depuis liste : (2, 3) int64
+Zéros : (2, 3) Plein : [7, 7, 7, 7]
+arange(0, 1, 0.2) : [0.  0.2 0.4 0.6 0.8]
+linspace inclusif : [0.   0.25 0.5  0.75 1.  ]
+linspace exclusif : [0.  0.2 0.4 0.6 0.8]
+Identité :
+[[1 0 0]
+ [0 1 0]
+ [0 0 1]]
+Diagonale extraite : [1 1 1]
+```
+
+On observe que `np.arange(0, 1, 0.2)` produit cinq valeurs dont la dernière vaut environ 0,8, tandis que `np.linspace(0, 1, 5)` produit exactement 0, 0,25, 0,5, 0,75 et 1. La fonction `np.eye` construit une matrice identité, `np.identity` fait de même pour une matrice carrée, et `np.diag` extrait une diagonale ou construit une matrice diagonale à partir d'un vecteur.
+
+## Types numériques, précision et conversions
+
+Chaque `ndarray` possède un `dtype` qui détermine la taille d'un élément, exprimée en octets par l'attribut `itemsize`, et la mémoire totale par `nbytes` qui vaut `size` multiplié par `itemsize`. Les types courants sont `int8`, `int32`, `int64`, `float32`, `float64`, `bool` et les types complexes. Par défaut, `np.array` sur des entiers produits par Python crée un `int64` sur les plateformes 64 bits, et un `float64` dès qu'un élément est décimal.
+
+Un entier signé sur 8 bits ne représente que les valeurs de moins 128 à 127. L'addition de `np.int8(127)` et `np.int8(1)` provoque un débordement : le résultat revient à moins 128 par retournement arithmétique, sans que NumPy lève d'exception par défaut. Ce comportement, hérité du calcul matériel, peut corrompre silencieusement des sommes si un tableau de petits entiers est utilisé pour accumuler des grandes valeurs. Le contexte `np.errstate` permet de rendre le phénomène explicite dans une démonstration tout en maîtrisant les avertissements.
+
+La méthode `.astype()` renvoie une nouvelle copie convertie, jamais une modification sur place. La fonction `np.can_cast(depuis, vers, casting="safe")` indique si la conversion préserve toutes les valeurs sans perte : convertir `int64` vers `float64` est considéré comme sûr pour la plage des entiers usuels en précision double, alors que `float64` vers `int32` ne l'est pas.
+
+```python title="types_precision.py"
+import numpy as np
+
+entiers = np.array([1, 2, 3], dtype=np.int64)
+reels = entiers.astype(np.float64)
+print(f"formes : {entiers.ndim} dimension(s), {entiers.shape}, {entiers.size} éléments")
+print(f"dtype : {entiers.dtype}, itemsize : {entiers.itemsize} octet(s), nbytes : {entiers.nbytes}")
+print(f"Conversion : {reels.dtype}, {np.can_cast(np.int64, np.float64, casting='safe')}")
+print(f"Conversion inverse sûre : {np.can_cast(np.float64, np.int32, casting='safe')}")
+
+with np.errstate(over="ignore"):
+    debordement = np.int8(127) + np.int8(1)
+print(f"Débordement int8 : 127 + 1 donne {debordement}")
+print(f"En float64 : {np.float64(127) + np.float64(1)}")
+```
+
+Pour les données scientifiques, le `float64` offre environ 15 chiffres significatifs et reste le choix par défaut. Le `float32` divise la mémoire par deux et accélère certains calculs sur GPU, mais réduit la précision à environ 7 chiffres et peut déstabiliser les algorithmes numériques sensibles au conditionnement.
+
+## Forme, axes et redimensionnement
+
+Un tableau possède une forme, tuple de tailles par dimension, et un nombre d'axes `ndim`. Le premier axe, d'indice 0, parcourt les lignes d'une matrice 2D ; le second, d'indice 1, parcourt les colonnes. Cette convention est fondamentale pour tous les paramètres `axis` rencontrés plus loin dans les réductions et les notations de broadcasting.
+
+La méthode `.reshape(nouvelle_forme)` renvoie une vue partageant les mêmes données à condition que le produit des dimensions corresponde exactement à `size`. L'astuce `-1` demande à NumPy de déduire la dimension manquante : `reshape(4, -1)` sur un tableau de 12 éléments produit une forme `(4, 3)`. Un changement de forme n'est pas une transposition : il réorganise la lecture linéaire des éléments sans les permuter.
+
+La différence entre `flatten` et `ravel` est une question de copie. `flatten` renvoie toujours une copie indépendante, donc sa modification n'affecte pas l'original. `ravel` renvoie une vue lorsque c'est possible, ce qui évite une allocation mais impose de ne pas modifier le résultat sans le vouloir. L'attribut `.base` permet de vérifier si un tableau est une vue d'un autre : il vaut `None` pour un tableau propriétaire de ses données.
+
+```python title="forme_et_vues.py"
+import numpy as np
+
+a = np.arange(12)
+b = a.reshape(3, 4)
+plat_copie = b.flatten()
+plat_vue = b.ravel()
+plat_vue[0] = 99
+
+print(f"a : {a.shape}, b : {b.shape}")
+print(f"b.T : {b.T.shape}, transpose : {b.transpose().shape}")
+print(f"flatten est une vue : {plat_copie.base is not None}")
+print(f"ravel est une vue : {plat_vue.base is not None}")
+print(f"a après modification de la vue : {a[:3].tolist()}")
+print(f"Copie inchangée : {plat_copie[:3].tolist()}")
+
+ligne = np.arange(3)[np.newaxis, :]
+colonne = np.arange(3)[:, np.newaxis]
+print(f"newaxis ligne : {ligne.shape}, colonne : {colonne.shape}")
+print(f"squeeze sur ligne : {np.squeeze(ligne).shape}")
+print(f"expand_dims : {np.expand_dims(np.arange(3), axis=1).shape}")
+```
+
+Ajouter un axe de taille 1 avec `np.newaxis` ou `np.expand_dims` est un geste quotidien : il transforme un vecteur `(3,)` en ligne `(1, 3)` ou en colonne `(3, 1)` afin de rendre deux formes compatibles pour le broadcasting. La fonction `np.squeeze` retire les axes de taille 1.
+
+## Grilles de coordonnées et tirages aléatoires modernes
+
+Pour évaluer une fonction sur une surface ou préparer des coordonnées de pixels, `np.meshgrid(x, y)` transforme deux vecteurs 1D en deux tableaux 2D de forme `(len(y), len(x))`. Le premier contient les abscisses répétées par ligne, le second les ordonnées répétées par colonne. Par défaut, l'indexation dite cartésienne est utilisée ; le paramètre `indexing="ij"` convient aux grilles de matrices où le premier axe correspond au premier vecteur.
+
+Depuis NumPy 1.17, l'interface recommandée pour les tirages aléatoires est `rng = np.random.default_rng(graine)`, qui crée un générateur PCG64 indépendant de l'état global. Ses méthodes couvrent les besoins courants : `rng.integers(bas, haut, taille)` pour les entiers avec borne supérieure exclue, `rng.random(taille)` pour des flottants uniformes dans l'intervalle de 0 inclus à 1 exclu, `rng.uniform(bas, haut, taille)` pour une plage continue, `rng.normal(mu, sigma, taille)` pour une loi normale et `rng.choice(options, taille, p=probabilites)` pour un tirage discrétionnaire pondéré.
+
+```python title="grilles_et_tirages.py"
+import numpy as np
+
+x = np.linspace(-1, 1, 3)
+y = np.linspace(0, 2, 2)
+xx, yy = np.meshgrid(x, y)
+z = xx ** 2 + yy
+
+rng = np.random.default_rng(42)
+entiers = rng.integers(0, 10, size=5)
+normale = rng.normal(0, 1, size=3)
+tirage_pondere = rng.choice(["A", "B", "C"], size=6, p=[0.6, 0.3, 0.1])
+
+print("Abscisses xx :")
+print(xx)
+print("Ordonnées yy :")
+print(yy)
+print("Fonction z :")
+print(z)
+print("Entiers :", entiers.tolist())
+print("Normale :", np.round(normale, 3))
+print("Tirage pondéré :", tirage_pondere.tolist())
+```
+
+Fixer la graine garantit que deux exécutions produisent exactement les mêmes tableaux, condition indispensable pour déboguer un pipeline ou comparer des modèles de façon équitable.
+
+## Concaténer, empiler et gérer les dimensions
+
+L'assemblage de tableaux repose sur trois fonctions dont la différence porte sur les axes. `np.concatenate(liste, axis=0)` joint des tableaux de même `ndim` le long d'un axe existant : avec `axis=0` on ajoute des lignes, avec `axis=1` on ajoute des colonnes. `np.vstack` équivaut à une concaténation verticale et accepte aussi des vecteurs 1D qu'il convertit en lignes. `np.hstack` assemble horizontalement les tableaux en conservant le nombre de lignes.
+
+Les dimensions doivent être compatibles hors de l'axe de concaténation. Une tentative d'ajout de colonnes sur deux tableaux aux nombres de lignes différents lève une `ValueError` explicite, qu'il est utile de savoir lire. Le bloc ci dessous capture cette erreur afin de montrer le message réel sans interrompre l'exécution.
+
+Enfin, `np.resize` diffère profondément de `reshape` : si la nouvelle taille dépasse `size`, il répète cycliquement les éléments existants ; si elle est plus petite, il tronque. Il retourne un nouveau tableau et ne conserve pas la sémantique de vue de `reshape`. La méthode `.resize` sur place, elle, modifie le tableau et peut exiger une copie en cas de conflit de mémoire.
+
+```python title="assemblage_tableaux.py"
+import numpy as np
+
+bloc_a = np.array([[1, 2], [3, 4]])
+bloc_b = np.array([[5, 6], [7, 8]])
+colonne = np.array([[9], [10]])
+
+print("concatenate axis=0 :")
+print(np.concatenate([bloc_a, bloc_b], axis=0))
+print("hstack avec colonne :")
+print(np.hstack([bloc_a, colonne]))
+print("vstack de vecteurs :")
+print(np.vstack([np.array([1, 2]), np.array([3, 4])]))
+
+try:
+    np.concatenate([bloc_a, colonne], axis=1)
+except ValueError as erreur:
+    print(f"Erreur attendue : {erreur}")
+
+print("resize qui répète :")
+print(np.resize(np.array([1, 2, 3]), 5))
+```
+
+Pour des données hétérogènes ou des colonnes portant des noms métier, les DataFrames Pandas prendront le relais ; la maîtrise de ces mécanismes de forme reste néanmoins nécessaire car Pandas s'appuie directement sur les `ndarray` en mémoire.
+
+## Pièges classiques et bonnes pratiques
+
+- Confondre `np.arange` et `np.linspace` pour un pas décimal : `arange` accumule des erreurs d'arrondi tandis que `linspace` garantit le nombre de points et les bornes.
+- Croire que `reshape` copie les données : il renvoie généralement une vue, donc modifier le résultat modifie aussi le tableau d'origine. Utilisez `.copy()` pour détacher une copie.
+- Utiliser `np.empty` puis lire certains éléments avant de les avoir écrits : la mémoire contient les restes d'allocations précédentes.
+- Accumuler des sommes dans un tableau `int8` ou `int16` : le débordement silencieux fausse les résultats. Promouvez en `int64` ou `float64` avant l'accumulation.
+- Confondre `np.resize`, qui répète ou tronque les valeurs, et `reshape`, qui conserve exactement le même nombre d'éléments.
+- Déclarer explicitement `dtype` lors de la création de tableaux vides ou de constantes, afin de ne pas dépendre de l'inférence de la plateforme.
+
+<Callout type="warn">
+
+Une `ValueError` sur `np.concatenate` ou `np.reshape` signale presque toujours une incohérence de forme réelle, pas un bug de NumPy. Lisez la taille attendue et la taille reçue dans le message, puis affichez `.shape` de chaque tableau impliqué avant de corriger le code.
+
+</Callout>
+
+<Callout type="tip">
+
+Pour déboguer une forme inattendue, affichez simultanément `.shape`, `.ndim`, `.dtype` et `.size`. Quatre valeurs suffisent à identifier la grande majorité des erreurs de dimension ou de type rencontrées avec NumPy.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou attribut | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `np.array` | Construction depuis des données Python | `np.array([[1, 2], [3, 4]], dtype=float)` |
+| `np.zeros`, `np.ones`, `np.full` | Tableaux remplis de constantes | `np.full((2, 3), 5)` |
+| `np.arange`, `np.linspace` | Suites régulières par pas ou par nombre de points | `np.linspace(0, 1, 5)` |
+| `np.eye`, `np.diag` | Matrice identité et diagonale | `np.diag([2, 3, 4])` |
+| `np.meshgrid` | Grilles 2D de coordonnées | `xx, yy = np.meshgrid(x, y)` |
+| `np.random.default_rng` | Générateur aléatoire reproductible | `rng = np.random.default_rng(42)` |
+| `shape`, `dtype`, `nbytes` | Métadonnées de forme, type et mémoire | `tableau.nbytes` |
+| `reshape`, `ravel`, `flatten` | Changement de forme, vue ou copie aplatie | `a.reshape(3, -1)` |
+| `np.newaxis`, `np.squeeze` | Ajout ou retrait d'axe de taille 1 | `v[:, np.newaxis]` |
+| `np.concatenate`, `np.vstack`, `np.hstack` | Assemblage par lignes ou par colonnes | `np.vstack([a, b])` |
+
+Points essentiels à retenir :
+
+- Le `ndarray` est homogène et contigu : c'est la source de sa compacité mémoire et de sa vitesse face aux listes Python.
+- Le `dtype` impose la précision et la plage des valeurs ; un `int8` déborde à 127 plus 1 et revient à moins 128.
+- `reshape` et `ravel` renvoient des vues dès que possible, alors que `flatten` et `astype` renvoient des copies.
+- Le nombre total d'éléments `size` reste invariant lors d'un `reshape`, mais peut changer avec `resize`.
+- Fixer une graine avec `np.random.default_rng` rend les tirages identiques d'une exécution à l'autre.
+
+Le livrable de ce chapitre est un ensemble de tableaux correctement typés, dimensionnés et reproductibles : vous savez créer toute matrice de départ, contrôler sa mémoire et réorganiser ses axes sans altérer involontairement les données. Vous êtes prêt à explorer l'indexation et les masques dans NumPy : indexation, découpage et masques.
+
+## Exercices d'application
+
+<Exercise n="1" title="Construire une grille d'échantillonnage" level="Échauffement">
+
+Créez une grille de 4 abscisses entre 0 et 3 et de 3 ordonnées entre 0 et 2 avec `np.meshgrid` et `np.linspace`. Calculez la valeur de la fonction `x au carré plus 2 fois y` sur cette grille, affichez les formes de `xx`, `yy` et `z`, puis affichez la matrice `z` arrondie aux entiers.
+
+</Exercise>
+
+<Solution>
+
+La fonction `np.linspace` fournit les axes avec un nombre exact de points, puis `meshgrid` élargit ces vecteurs en deux matrices de forme `(3, 4)` car il y a trois ordonnées et quatre abscisses. Le calcul sur `xx` et `yy` est entièrement vectoriel.
+
+```python title="grille_fonction.py"
+import numpy as np
+
+x = np.linspace(0, 3, 4)
+y = np.linspace(0, 2, 3)
+xx, yy = np.meshgrid(x, y)
+z = xx ** 2 + 2 * yy
+
+print(f"Formes : xx {xx.shape}, yy {yy.shape}, z {z.shape}")
+print("Valeurs de z :")
+print(np.round(z).astype(int))
+```
+
+</Solution>
+
+<Exercise n="2" title="Vues, copies et changements d'axe" level="Application">
+
+Créez un tableau `a` contenant les entiers de 0 à 11, reshapez le en `(3, 4)`, construisez une vue aplatie avec `ravel` et une copie aplatie avec `flatten`, puis modifiez le premier élément de la vue. Affichez le premier triplet de `a`, de la vue et de la copie pour démontrer le partage de mémoire. Ajoutez ensuite un axe pour obtenir une forme `(3, 1, 4)` et vérifiez que `np.squeeze` retrouve `(3, 4)`.
+
+</Exercise>
+
+<Solution>
+
+`ravel` renvoie une vue qui partage le tampon mémoire de `a`, tandis que `flatten` alloue un nouveau tableau. La modification par la vue est donc visible dans `a`, pas dans la copie. L'ajout d'un axe de taille 1 ne change pas `size` et se vérifie par `.base`.
+
+```python title="vues_et_axes.py"
+import numpy as np
+
+a = np.arange(12)
+b = a.reshape(3, 4)
+vue = b.ravel()
+copie = b.flatten()
+vue[0] = 100
+
+c = b[:, np.newaxis, :]
+print(f"a[:3] : {a[:3].tolist()}")
+print(f"vue[:3] : {vue[:3].tolist()}")
+print(f"copie[:3] : {copie[:3].tolist()}")
+print(f"vue partage la mémoire : {vue.base is not None}")
+print(f"Avec axe ajouté : {c.shape}, après squeeze : {np.squeeze(c).shape}")
+```
+
+</Solution>
+
+<Exercise n="3" title="Assembler des caractéristiques et contrôler le type" level="Approfondissement">
+
+Générez avec `default_rng(7)` deux tableaux de 50 lignes : `temp` avec des températures floats entre 15 et 30, et `hum` avec des entiers entre 30 et 90. Convertissez `hum` en `float64` avec `astype`, assemblez les deux colonnes avec `np.hstack`, vérifiez la forme obtenue, calculez la moyenne de chaque colonne avec `axis=0` et confirmez par `np.can_cast` que la conversion de `float64` vers `int32` n'est pas sûre.
+
+</Exercise>
+
+<Solution>
+
+Les deux tableaux doivent être convertis au même type avant l'assemblage, sans quoi NumPy promeut l'ensemble vers `float64` implicitement. La conversion explicite rend l'intention lisible et la vérification `np.can_cast` documente le risque de troncature.
+
+```python title="assemblage_caracteristiques.py"
+import numpy as np
+
+rng = np.random.default_rng(7)
+temp = rng.uniform(15, 30, size=(50, 1))
+hum = rng.integers(30, 90, size=(50, 1)).astype(np.float64)
+X = np.hstack([temp, hum])
+
+print(f"Forme de X : {X.shape}, dtype : {X.dtype}")
+print(f"Moyennes par colonne : {np.round(X.mean(axis=0), 2)}")
+print(f"float64 vers int32 sûr : {np.can_cast(np.float64, np.int32, casting='safe')}")
+print(f"int32 vers float64 sûr : {np.can_cast(np.int32, np.float64, casting='safe')}")
+```
+
+</Solution>

@@ -1,0 +1,39 @@
+# Forêts aléatoires et méthodes d'ensemble
+
+## Objectifs
+
+Découvrez le bagging, les arbres aléatoires, l'importance des variables et les compromis de calcul des méthodes d'ensemble.
+
+## Bagging
+
+Un arbre de décision peut être instable : une petite variation d'échantillon change sa structure. Le bagging entraîne plusieurs arbres sur des échantillons bootstrap et agrège leurs prédictions. Une forêt ajoute une sélection aléatoire de variables à chaque séparation, ce qui réduit la corrélation entre arbres.
+
+```python title="foret_aleatoire.py"
+from sklearn.datasets import load_iris
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import cross_val_score
+
+X, y = load_iris(return_X_y=True)
+modele = RandomForestClassifier(n_estimators=200, max_features="sqrt", random_state=42)
+scores = cross_val_score(modele, X, y, cv=5)
+modele.fit(X, y)
+print(f"score moyen : {scores.mean():.3f}")
+print("importance totale :", round(modele.feature_importances_.sum(), 3))
+```
+
+```output
+score moyen : environ 0.96
+importance totale : 1.0
+```
+
+Le score exact peut varier selon la version de scikit learn et la stratégie de validation. Les importances par impureté favorisent parfois les variables continues à nombreuses valeurs ; permutation importance sur un jeu de validation fournit souvent une vérification plus utile.
+
+## Réglages utiles
+
+`n_estimators` augmente le coût mais stabilise généralement l'ensemble. `max_depth`, `min_samples_leaf` et `max_features` contrôlent la complexité. Les forêts gèrent les relations non linéaires mais ne permettent pas d'extrapoler proprement au-delà des plages observées.
+
+`oob_score=True` estime une performance avec les observations laissées hors de chaque bootstrap. Cette mesure ne remplace pas une validation conçue selon le temps ou les groupes lorsque les données sont dépendantes.
+
+## Exercice
+
+Sur un jeu de classification, comparez un arbre simple et une forêt avec validation croisée stratifiée. Examinez matrice de confusion, importances par permutation et temps d'entraînement.

@@ -1,0 +1,421 @@
+# Seaborn : visualisations statistiques avancées
+
+## Objectifs pédagogiques
+
+- Expliquer l'apport d'une API déclarative basée sur des DataFrames par rapport aux commandes impératives de Matplotlib.
+- Configurer les thèmes, contextes et palettes de Seaborn pour produire des figures homogènes et accessibles.
+- Distinguer les fonctions au niveau axes des fonctions au niveau figure retournant un objet FacetGrid et exploiter `.fig`.
+- Construire des distributions univariées avec histplot, kdeplot et ecdfplot en maîtrisant le paramètre de lissage.
+- Représenter des relations bivariées avec scatterplot, regplot, kdeplot bivariée et jointplot, puis comparer des groupes avec boxplot, violinplot, stripplot, swarmplot et barplot.
+- Produire une matrice de corrélation masquée et des grilles de petits multiples avec heatmap, pairplot et relplot.
+
+## Prérequis
+
+Ce chapitre s'appuie sur Python, NumPy, Pandas et les graphiques Matplotlib étudiés dans « Matplotlib : figures, courbes et sous graphiques » et « Matplotlib : histogrammes, boîtes à moustaches et nuages de points ». La connaissance des DataFrames, des colonnes nommées et des agrégations par groupe est indispensable, car Seaborn utilise directement les noms de colonnes comme entrées graphiques.
+
+## Positionnement et thèmes esthétiques
+
+Seaborn est une bibliothèque de visualisation statistique construite au dessus de Matplotlib. Là où Matplotlib demande de positionner chaque barre ou chaque marque, Seaborn adopte une syntaxe **déclarative** : on fournit un DataFrame et les noms des colonnes, et la bibliothèque se charge du groupement, de l'agrégation, des intervalles de confiance et de la légende. Le paramètre `hue` attribue automatiquement une couleur à chaque modalité d'une variable catégorielle, ce qui supprime les boucles manuelles et réduit les erreurs de correspondance entre couleurs et libellés.
+
+L'import conventionnel est `import seaborn as sns`. La fonction `sns.set_theme` fixe en une instruction les couleurs, la grille, les polices et les marges de toutes les figures suivantes :
+
+- `style` accepte `white`, `dark`, `whitegrid`, `darkgrid` et `ticks` ; le fond clair avec grille `whitegrid` reste le plus lisible dans un rapport ou sur un site.
+- `context` accepte `paper`, `notebook`, `talk` et `poster` ; il met à l'échelle les polices et les épaisseurs de trait selon le support de diffusion.
+- `palette` choisit la famille de couleurs : `viridis` pour une échelle séquentielle, `husl` pour des catégories distinctes, ou une liste hexadécimale maison telle que `['#6439ff', '#4f75ff', '#00ccdd', '#7cf5ff']`.
+
+Trois familles de palettes répondent à trois usages : les palettes **qualitatives** distinguent des catégories sans ordre (régions, produits), les palettes **séquentielles** traduisent une grandeur croissante (densité, chiffre d'affaires) et les palettes **divergentes** mettent en évidence un écart signé autour d'un centre (corrélation, variation par rapport à une cible). `sns.color_palette` renvoie la liste des couleurs effectivement utilisées et `sns.palplot` en donne un aperçu visuel.
+
+```python title="themes_palettes.py"
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+sns.set_theme(style='whitegrid', context='notebook', palette='viridis')
+palette_lwy = ['#6439ff', '#4f75ff', '#00ccdd', '#7cf5ff']
+
+fig, axes = plt.subplots(2, 1, figsize=(8, 4.5))
+sns.palplot(sns.color_palette('husl', 8), ax=axes[0])
+axes[0].set_title("Palette qualitative husl à huit catégories")
+sns.palplot(palette_lwy, ax=axes[1])
+axes[1].set_title("Palette qualitative LWY")
+plt.tight_layout()
+plt.show()
+```
+
+## Architecture moderne : fonctions axes et fonctions figure
+
+L'API de Seaborn se répartit en deux niveaux, qu'il est essentiel de ne pas mélanger :
+
+| Niveau | Fonctions | Comportement |
+| --- | --- | --- |
+| Axes | `histplot`, `kdeplot`, `boxplot`, `scatterplot`, `heatmap` | Tracent sur un objet `Axes` existant, créé par `plt.subplots` |
+| Figure | `displot`, `catplot`, `relplot`, `jointplot`, `pairplot` | Créent leur propre figure et retournent un objet `FacetGrid` |
+
+Les fonctions de niveau axes se combinent librement à l'intérieur d'une planche `plt.subplots(2, 2)` : c'est le choix privilégié lorsqu'on assemble des vues différentes. Les fonctions de niveau figure gèrent automatiquement les facettes et les légendes communes ; on personnalise leur titre via `g.fig.suptitle(...)` puis `g.fig.tight_layout()`, avant d'appeler `plt.show()`. Le paramètre `height` (hauteur d'une facette en pouces) et `aspect` (rapport largeur sur hauteur) remplace `figsize` sur ces fonctions : un `FacetGrid` dont le nombre de colonnes varie ne peut pas avoir une taille fixe prédéfinie.
+
+Tous les exemples qui suivent reposent sur un jeu simulé de 800 clients, construit en mémoire sans aucun accès réseau, avec des variables numériques et catégorielles réalistes.
+
+```python title="jeu_clients.py"
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(42)
+n = 800
+regions = rng.choice(["Dakar", "Thiès", "Abidjan"], n, p=[0.5, 0.25, 0.25])
+anciennete = rng.integers(1, 12, n)
+revenu = 320 * anciennete + rng.normal(260, 75, n)
+depense = 0.55 * revenu + 140 * (regions == "Dakar") + rng.normal(0, 95, n)
+score = rng.normal(68, 12, n) + 3 * (regions == "Dakar")
+df = pd.DataFrame({
+    "region": regions, "anciennete": anciennete, "revenu": revenu,
+    "depense": depense, "score": score.clip(20, 100),
+})
+print(df.shape)
+print(df.head(4).to_string())
+print(df.groupby("region", observed=True)[["revenu", "depense"]].mean().round(1).to_string())
+```
+
+## Distributions univariées et fonction de répartition
+
+`sns.histplot` ajoute à l'histogramme Matplotlib le calcul automatique des statistiques et l'option `kde=True` qui superpose une estimation de densité par noyau. Avec `stat='density'`, l'aire totale vaut 1 ; avec `stat='percent'`, elle vaut 100, ce qui rend la lecture en pourcentages directe. `sns.kdeplot(..., fill=True)` trace uniquement la courbe lissée : le lissage est contrôlé par `bw_adjust`, facteur multiplicatif de la largeur de bande (*bandwidth*). Une valeur inférieure à 1 suit les détails et risque de surajuster le bruit ; une valeur supérieure à 1 écrase les modes réels et peut faire disparaître une bimodalité.
+
+`sns.ecdfplot` représente la **fonction de répartition empirique** : pour chaque valeur `x`, la courbe donne la proportion d'observations inférieures ou égales à `x`. Son avantage décisif est de ne dépendre d'aucun choix de classes : on lit directement la médiane à l'ordonnée 0,5 et les quartiles aux ordonnées 0,25 et 0,75, tout en conservant chaque observation.
+
+```python title="distributions_univariees.py"
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+sns.set_theme(style='whitegrid', palette='viridis')
+rng = np.random.default_rng(42)
+depense = np.concatenate([rng.normal(320, 55, 500), rng.normal(480, 65, 300)])
+
+fig, axes = plt.subplots(1, 3, figsize=(9, 4.5))
+sns.histplot(depense, bins=30, kde=True, stat='density',
+             color='#6439ff', ax=axes[0])
+axes[0].set_title("Histogramme et densité noyau")
+
+for facteur, couleur in [(0.35, '#4f75ff'), (2.0, '#00ccdd')]:
+    sns.kdeplot(depense, fill=True, bw_adjust=facteur, alpha=0.35,
+                color=couleur, ax=axes[1], label=f"bw_adjust {facteur}")
+axes[1].set_title("Sensibilité au lissage")
+axes[1].legend()
+
+sns.ecdfplot(depense, color='#6439ff', linewidth=2.5, ax=axes[2])
+axes[2].axhline(0.5, color='#00ccdd', linestyle='--')
+axes[2].set_title("Fonction de répartition empirique")
+axes[2].set_ylabel("Proportion cumulée")
+plt.tight_layout()
+plt.show()
+```
+
+Sur le panneau central, un lissage trop faible fait apparaître des ondulations artificielles et un lissage trop fort fusionne les deux groupes ; la valeur par défaut `bw_adjust=1.0` constitue un compromis raisonnable à vérifier visuellement. Sur le panneau de droite, l'intersection de la courbe avec la ligne horizontale à 0,5 donne la médiane sans discrétisation.
+
+## Relations bivariées et régression visuelle
+
+`sns.scatterplot(x=..., y=..., hue=..., size=..., style=..., alpha=0.7, data=df)` cumule jusqu'à quatre canaux : position, couleur par catégorie, taille par variable numérique et forme par symbole. Il est préférable de ne pas saturer tous les canaux sur une même figure et de réserver la forme à une variable à faible cardinalité.
+
+`sns.regplot` estime une droite de moindres carrés et trace autour d'elle une bande d'intervalle de confiance à 95 % calculée par rééchantillonnage bootstrap (`ci=95`). Le paramètre `scatter=False` ne conserve que la droite et la bande, ce qui permet de superposer plusieurs tendances sans surcharger les points. `sns.kdeplot` en deux dimensions dessine des contours de densité (ou des surfaces avec `fill=True`) et révèle les zones de concentration qu'un nuage de points laisse deviner. Enfin `sns.jointplot` réunit le nuage central et les distributions marginales sur ses deux axes ; ses variantes `kind='reg'`, `kind='hist'` et `kind='kde'` changent le rendu du panneau central.
+
+```python title="relations_bivariees.py"
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+sns.set_theme(style='whitegrid', context='notebook')
+rng = np.random.default_rng(42)
+n = 800
+regions = rng.choice(["Dakar", "Thiès", "Abidjan"], n)
+anciennete = rng.integers(1, 12, n)
+revenu = 320 * anciennete + rng.normal(260, 75, n)
+depense = 0.55 * revenu + 140 * (regions == "Dakar") + rng.normal(0, 95, n)
+score = rng.normal(68, 12, n) + 3 * (regions == "Dakar")
+df = pd.DataFrame({"region": regions, "revenu": revenu,
+                   "depense": depense, "score": score})
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+sns.scatterplot(data=df, x="revenu", y="depense", hue="region",
+                size="score", sizes=(25, 120), alpha=0.7, ax=ax)
+sns.regplot(data=df, x="revenu", y="depense", scatter=False,
+            ci=95, color='#6439ff', ax=ax)
+ax.set_title("Dépense selon le revenu, couleur par région")
+plt.tight_layout()
+plt.show()
+
+g = sns.jointplot(data=df, x="revenu", y="depense", kind="reg",
+                  color='#4f75ff', height=5)
+g.fig.suptitle("Relation revenu et dépense avec marges", y=1.02)
+g.fig.tight_layout()
+plt.show()
+```
+
+La bande autour de la droite matérialise l'incertitude sur la pente : une bande large signale une relation bruitée ou un effectif réduit. Le nuage révèle également un décalage vertical entre régions que la droite globale moyenne ne décrit pas, ce qui motive l'usage du paramètre `hue` et des modèles avec effets de groupe.
+
+## Graphiques catégoriels et comparaison de groupes
+
+Les graphiques catégoriels de Seaborn combinent affichage des observations et résumés statistiques calculés automatiquement :
+
+| Fonction | Ce qu'elle montre | Usage conseillé |
+| --- | --- | --- |
+| `boxplot` | Quartiles, médiane et règle de Tukey | Comparer robustement plusieurs groupes |
+| `violinplot` | Densité estimée, élargie symétriquement | Révéler la forme et les modes de chaque groupe |
+| `stripplot` | Points individuels avec `jitter=True` | Montrer l'effectif et les valeurs réelles |
+| `swarmplot` | Points non superposés par essaim | Petits échantillons, moins de 100 points par groupe |
+| `barplot` | Estimator et intervalle d'erreur | Résumer une moyenne ou une médiane par catégorie |
+| `countplot` | Effectif de chaque modalité | Décrire une variable qualitative |
+
+Dans `sns.violinplot`, `inner='quartile'` dessine les quartiles à l'intérieur du violon et `cut=0` interdit le prolongement de la courbe au-delà des valeurs observées. Depuis Seaborn 0.13, `sns.barplot` utilise `errorbar=('ci', 95)` à la place de l'ancien paramètre `ci`, et `sns.boxplot` ou `sns.violinplot` acceptent `legend=False` lorsque `hue` reprend une variable déjà portée par l'axe `x` : ces réglages évitent les avertissements de dépréciation. Le paramètre `estimator='median'` remplace la moyenne par la médiane dès que la distribution est asymétrique ou contient des aberrants.
+
+```python title="comparaison_groupes.py"
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+sns.set_theme(style='whitegrid', palette='viridis')
+rng = np.random.default_rng(42)
+regions = rng.choice(["Dakar", "Thiès", "Abidjan"], 800)
+depense = 320 * (regions == "Dakar") + 280 * (regions == "Thiès") \
+          + 240 * (regions == "Abidjan") + rng.normal(0, 70, 800)
+df = pd.DataFrame({"region": regions, "depense": depense.clip(80, 700)})
+
+fig, axes = plt.subplots(2, 2, figsize=(9, 5))
+sns.boxplot(data=df, x="region", y="depense", hue="region",
+            legend=False, ax=axes[0, 0])
+axes[0, 0].set_title("Boîtes par région")
+
+sns.violinplot(data=df, x="region", y="depense", inner='quartile',
+               cut=0, ax=axes[0, 1])
+axes[0, 1].set_title("Violons et quartiles internes")
+
+sns.stripplot(data=df, x="region", y="depense", jitter=True,
+              alpha=0.35, size=3, color='#6439ff', ax=axes[1, 0])
+axes[1, 0].set_title("Points individuels avec jitter")
+
+sns.barplot(data=df, x="region", y="depense", estimator='mean',
+            errorbar=('ci', 95), ax=axes[1, 1])
+axes[1, 1].set_title("Moyenne et intervalle de confiance")
+plt.tight_layout()
+plt.show()
+```
+
+L'association d'un violon ou d'une boîte avec un `stripplot` est une excellente pratique : elle montre à la fois le résumé statistique et les observations qui l'ont produit, et elle empêche de conclure trop vite à partir de deux moyennes identiques.
+
+## Corrélations, matrices et grilles de visualisation croisée
+
+`sns.heatmap` affiche une matrice de corrélation avec `annot=True`, `fmt='.2f'`, `cmap='coolwarm'`, `center=0`, `square=True` et `linewidths=0.5`. Une corrélation est symétrique : la moitié supérieure répète exactement la moitié inférieure. Un rendu professionnel masque donc cette redondance avec `mask=np.triu(np.ones_like(corr, dtype=bool))`, où `np.ones_like` crée une matrice de vrais et `np.triu` ne conserve que le triangle supérieur.
+
+Pour explorer plusieurs variables simultanément, `sns.pairplot(df, hue='espece', corner=True)` dessine la matrice de nuages et de distributions, en ne gardant que le triangle inférieur afin d'éviter les redondances. `sns.relplot` crée des **petits multiples** : `col` répartit les panneaux en colonnes, `row` en lignes, et `kind='scatter'` ou `kind='line'` choisit le type de marque. Ces deux fonctions retournent un `FacetGrid`, dont l'attribut `.fig` donne accès à la figure Matplotlib sous jacente pour le titre global et les marges.
+
+```python title="matrice_et_facettes.py"
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_iris
+
+sns.set_theme(style='whitegrid', palette='viridis')
+iris = load_iris()
+df = pd.DataFrame(iris.data, columns=["longueur sepale", "largeur sepale",
+                                      "longueur petale", "largeur petale"])
+df["espece"] = [iris.target_names[i] for i in iris.target]
+corr = df.iloc[:, :4].corr()
+masque = np.triu(np.ones_like(corr, dtype=bool))
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+sns.heatmap(corr, mask=masque, annot=True, fmt='.2f', cmap='coolwarm',
+            center=0, square=True, linewidths=0.5, ax=ax)
+ax.set_title("Corrélations des mesures botaniques, triangle inférieur")
+plt.tight_layout()
+plt.show()
+
+g = sns.pairplot(df, hue='espece', corner=True, height=2.2)
+g.fig.suptitle("Matrice de nuages des quatre mesures par espèce", y=1.02)
+g.fig.tight_layout()
+plt.show()
+
+g2 = sns.relplot(data=df, x="longueur sepale", y="longueur petale",
+                 hue="espece", col="espece", kind='scatter', height=3, aspect=1)
+g2.fig.suptitle("Petits multiples par espèce", y=1.04)
+g2.fig.tight_layout()
+plt.show()
+```
+
+Limiter `pairplot` à quatre colonnes numériques garde la figure lisible : avec dix variables, le nombre de panneaux croît au carré et les corrélations deviennent indiscernables.
+
+## Pièges classiques et bonnes pratiques
+
+- Mélanger `plt.subplots` avec une fonction niveau figure : `sns.displot` crée sa propre figure et ignore l'axes passé, ce qui produit une figure vide à côté du graphique attendu.
+- Régler `bw_adjust` sans regarder la forme des données : un lissage excessif efface les modes, un lissage trop faible invente des bosses.
+- Utiliser `sns.swarmplot` sur plusieurs milliers de points : l'algorithme de placement non superposé devient lent et illisible ; préférer `stripplot` avec `jitter=True`.
+- Passer l'ancien paramètre `ci` à `sns.barplot` ou laisser un `hue` redondant sans `legend=False` avec Seaborn 0.13 : des avertissements polluent la sortie et alourdissent la légende.
+- Oublier que `sns.barplot` trace par défaut une barre d'erreur : sur des distributions très asymétriques, préciser `estimator='median'` et `errorbar=('ci', 95)`.
+- Croire qu'une forte corrélation visuelle sur une carte de chaleur établit un lien de cause à effet : le graphique ne mesure qu'une association.
+
+<Callout type="warn">
+Sur un `FacetGrid` renvoyé par `jointplot`, `pairplot` ou `relplot`, appelez `g.fig.tight_layout()` et non `plt.tight_layout()`, puis ajustez `g.fig.suptitle(..., y=1.02)` pour éviter que le titre global ne recouvre les panneaux.
+</Callout>
+
+<Callout type="tip">
+Combinez un graphique de répartition (`violinplot` ou `boxplot`) avec un `stripplot` translucide : l'apprenant voit simultanément la statistique agrégée et la matière première, ce qui prévient les mauvaises interprétations des moyennes.
+</Callout>
+
+## Résumé du chapitre
+
+| Fonction ou paramètre | Rôle | Exemple d'appel |
+| --- | --- | --- |
+| `sns.set_theme` | Fixe style, contexte et palette | `sns.set_theme(style='whitegrid')` |
+| `sns.color_palette` | Retourne les couleurs d'une palette | `sns.color_palette('husl', 8)` |
+| `sns.histplot` | Histogramme avec densité noyau | `sns.histplot(x, kde=True, stat='density')` |
+| `sns.kdeplot` | Densité lissée univariée ou bivariée | `sns.kdeplot(x, fill=True, bw_adjust=1.0)` |
+| `sns.ecdfplot` | Fonction de répartition empirique | `sns.ecdfplot(x)` |
+| `sns.scatterplot` | Nuage avec `hue`, `size`, `style` | `sns.scatterplot(data=df, x='a', y='b', hue='g')` |
+| `sns.regplot` | Droite de régression et intervalle | `sns.regplot(data=df, x='a', y='b', ci=95)` |
+| `sns.boxplot` | Comparaison robuste par groupe | `sns.boxplot(data=df, x='g', y='v', hue='g', legend=False)` |
+| `sns.violinplot` | Forme de densité et quartiles | `sns.violinplot(data=df, x='g', y='v', inner='quartile')` |
+| `sns.barplot` | Estimator avec intervalle | `sns.barplot(data=df, x='g', y='v', errorbar=('ci', 95))` |
+| `sns.heatmap` | Matrice annotée avec masque | `sns.heatmap(corr, annot=True, cmap='coolwarm')` |
+| `sns.pairplot` | Matrice de nuages par facettes | `sns.pairplot(df, hue='espece', corner=True)` |
+
+Points essentiels à retenir :
+
+- Seaborn raisonne en colonnes nommées : un DataFrame propre vaut mieux que cinq tableaux NumPy séparés.
+- Les fonctions niveau axes s'insèrent dans `plt.subplots`, tandis que les fonctions niveau figure retournent un `FacetGrid` personnalisé par `.fig`.
+- `ecdfplot` lit les quantiles sans dépendre des classes, et `bw_adjust` contrôle le compromis entre fidélité et lissage de la densité noyau.
+- La combinaison d'un résumé statistique et des points individuels, associée à une palette cohérente, produit des graphiques à la fois esthétiques et honnêtes.
+
+Le livrable de ce chapitre est une **Galerie graphique statistique**. À l'issue de ce module, vous savez construire rapidement des visualisations déclaratives complètes, comparer des groupes, masquer les redondances d'une matrice de corrélation et organiser des petits multiples.
+
+## Exercices d'application
+
+<Exercise n="1" title="Distribution des revenus par région" level="Échauffement">
+
+À partir d'un DataFrame simulé de 600 clients répartis sur trois régions, tracez une figure à deux panneaux : à gauche un `sns.histplot` du revenu avec `stat='density'`, `kde=True` et `hue='region'`, à droite un `sns.ecdfplot` du revenu par région avec une ligne horizontale à 0,5. Déduisez visuellement quelle région possède la médiane la plus élevée.
+
+</Exercise>
+
+<Solution>
+
+Le paramètre `hue` regroupe automatiquement les densités et les courbes de répartition par région. Sur l'ecdfplot, la médiane d'une région est l'abscisse où sa courbe croise l'ordonnée 0,5 : la courbe décalée vers la droite correspond à la médiane la plus élevée.
+
+```python title="correction_1.py"
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+sns.set_theme(style='whitegrid', palette='viridis')
+rng = np.random.default_rng(42)
+regions = rng.choice(["Dakar", "Thiès", "Abidjan"], 600)
+moyennes = {"Dakar": 620, "Thiès": 490, "Abidjan": 540}
+revenu = np.array([rng.normal(moyennes[r], 90) for r in regions])
+df = pd.DataFrame({"region": regions, "revenu": revenu})
+
+fig, axes = plt.subplots(1, 2, figsize=(9, 4.5))
+sns.histplot(data=df, x="revenu", hue="region", stat='density',
+             kde=True, element='step', ax=axes[0])
+axes[0].set_title("Densité du revenu par région")
+sns.ecdfplot(data=df, x="revenu", hue="region", linewidth=2, ax=axes[1])
+axes[1].axhline(0.5, color='#6439ff', linestyle='--')
+axes[1].set_title("Fonction de répartition empirique")
+plt.tight_layout()
+plt.show()
+
+print(df.groupby("region", observed=True)["revenu"].median().round(1).to_string())
+```
+
+Dakar présente la médiane la plus élevée, ce que confirme le décalage vers la droite de sa courbe de répartition.
+</Solution>
+
+<Exercise n="2" title="Comparer moyennes et distributions d'un score client" level="Application">
+
+Générez 900 observations d'un score de satisfaction sur trois canaux, avec une distribution symétrique pour le canal direct, une distribution asymétrique à gauche pour le canal partenaire et une forte dispersion pour le canal mobile. Représentez les trois canaux dans une planche 2 par 2 avec `sns.boxplot` en haut à gauche, `sns.violinplot` avec `inner='quartile'` et `cut=0` en haut à droite, `sns.stripplot` avec `jitter=True` en bas à gauche et `sns.barplot` avec `estimator='median'` et `errorbar=('ci', 95)` en bas à droite.
+
+</Exercise>
+
+<Solution>
+
+Chaque panneau apporte une lecture complémentaire : résistance aux aberrants pour la boîte, forme de densité pour le violon, observations brutes pour le stripplot et estimation médiane avec incertitude pour le barplot. L'usage de `hue` avec `legend=False` sur la boîte évite toute légende redondante.
+
+```python title="correction_2.py"
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+sns.set_theme(style='whitegrid', palette='viridis')
+rng = np.random.default_rng(42)
+n = 900
+canaux = rng.choice(["Direct", "Partenaire", "Mobile"], n)
+score = np.where(canaux == "Direct", rng.normal(74, 9, n),
+        np.where(canaux == "Partenaire", 100 - rng.gamma(4, 6, n),
+                 rng.normal(66, 18, n)))
+df = pd.DataFrame({"canal": canaux, "score": score.clip(10, 100)})
+
+fig, axes = plt.subplots(2, 2, figsize=(9, 5))
+sns.boxplot(data=df, x="canal", y="score", hue="canal",
+            legend=False, ax=axes[0, 0])
+axes[0, 0].set_title("Boîtes par canal")
+sns.violinplot(data=df, x="canal", y="score", inner='quartile',
+               cut=0, ax=axes[0, 1])
+axes[0, 1].set_title("Violons et quartiles")
+sns.stripplot(data=df, x="canal", y="score", jitter=True,
+              alpha=0.3, size=3, color='#6439ff', ax=axes[1, 0])
+axes[1, 0].set_title("Points individuels")
+sns.barplot(data=df, x="canal", y="score", estimator='median',
+            errorbar=('ci', 95), ax=axes[1, 1])
+axes[1, 1].set_title("Médiane et intervalle de confiance")
+plt.tight_layout()
+plt.show()
+```
+
+Le violon du canal Partenaire montre une queue vers les scores bas que la moyenne seule aurait masquée, tandis que la boîte du canal Mobile rend visible sa dispersion plus large.
+</Solution>
+
+<Exercise n="3" title="Galerie de corrélation et facettes sur Iris" level="Approfondissement">
+
+Chargez le jeu Iris de la bibliothèque scikit learn sans accès réseau, construisez un DataFrame avec les quatre mesures et une colonne `espece`, puis produisez trois figures : une heatmap de corrélation masquant le triangle supérieur avec `annot=True` et `center=0`, un `sns.pairplot` avec `corner=True` et `hue='espece'`, et un `sns.relplot` de la longueur de pétale selon la longueur de sépale avec `col='espece'`, `kind='scatter'` et `height=3`. Personnalisez le titre global de chaque `FacetGrid` via `.fig`.
+
+</Exercise>
+
+<Solution>
+
+La corrélation porte uniquement sur les quatre colonnes numériques, tandis que les facettes utilisent la variable `espece` pour séparer les groupes. Les fonctions niveau figure retournent un `FacetGrid` : le titre et les marges se règlent sur `.fig`, puis `plt.show()` affiche la figure.
+
+```python title="correction_3.py"
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_iris
+
+sns.set_theme(style='whitegrid', palette='viridis')
+iris = load_iris()
+df = pd.DataFrame(iris.data, columns=["longueur sepale", "largeur sepale",
+                                      "longueur petale", "largeur petale"])
+df["espece"] = [iris.target_names[i] for i in iris.target]
+corr = df.iloc[:, :4].corr()
+masque = np.triu(np.ones_like(corr, dtype=bool))
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+sns.heatmap(corr, mask=masque, annot=True, fmt='.2f', cmap='coolwarm',
+            center=0, square=True, linewidths=0.5, ax=ax)
+ax.set_title("Corrélations des mesures, triangle inférieur")
+plt.tight_layout()
+plt.show()
+
+g = sns.pairplot(df, hue='espece', corner=True, height=2.2)
+g.fig.suptitle("Nuages croisés des quatre mesures", y=1.02)
+g.fig.tight_layout()
+plt.show()
+
+g2 = sns.relplot(data=df, x="longueur sepale", y="longueur petale",
+                 hue="espece", col="espece", kind='scatter', height=3, aspect=1)
+g2.fig.suptitle("Longueur de pétale selon la longueur de sépale", y=1.04)
+g2.fig.tight_layout()
+plt.show()
+```
+
+Le masque triangulaire supprime les cellules redondantes, et les petits multiples par espèce révèlent une séparation bien plus nette que la tendance globale sur l'ensemble du jeu de données.
+</Solution>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import Logo from '../brand/Logo.jsx';
+import ThemeToggle from '../ui/ThemeToggle.jsx';
 
 const links = [
   { to: '/', label: 'Accueil', end: true },
@@ -24,7 +25,7 @@ export default function Header() {
   return (
     <header className={`site-header${scrolled ? ' is-scrolled' : ''}`}>
       <div className="container header-inner">
-        <NavLink className="brand" to="/" aria-label="LWY — Accueil" onClick={() => setMenuOpen(false)}>
+        <NavLink className="brand" to="/" aria-label="LWY, accueil" onClick={() => setMenuOpen(false)}>
           <Logo className="brand-mark" />
           <span className="brand-name">LWY</span>
           <span className="brand-caption">Learn With Yunus</span>
@@ -39,23 +40,26 @@ export default function Header() {
         >
           {menuOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
-        <nav
-          id="primary-navigation"
-          className={`primary-navigation${menuOpen ? ' is-open' : ''}`}
-          aria-label="Navigation principale"
-        >
-          {links.map(({ to, label, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              onClick={() => setMenuOpen(false)}
-              className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-            >
-              {label}
-            </NavLink>
-          ))}
-        </nav>
+        <div className="header-right">
+          <nav
+            id="primary-navigation"
+            className={`primary-navigation${menuOpen ? ' is-open' : ''}`}
+            aria-label="Navigation principale"
+          >
+            {links.map(({ to, label, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                onClick={() => setMenuOpen(false)}
+                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+              >
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+          <ThemeToggle />
+        </div>
       </div>
     </header>
   );

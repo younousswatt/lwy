@@ -1,0 +1,581 @@
+# Neurones artificiels, perceptron et fonctions d'activation
+
+## Objectifs pédagogiques
+
+À la fin de ce chapitre, vous saurez :
+
+* Expliquer l'origine biologique et historique du neurone artificiel, du perceptron de Rosenblatt jusqu'au retour du Deep Learning.
+* Implémenter un neurone artificiel en NumPy en distinguant préactivation, activation et rôle du biais.
+* Programmer un perceptron de Rosenblatt complet et observer sa convergence sur des données linéairement séparables.
+* Démontrer pourquoi une seule frontière linéaire échoue sur le problème XOR et comment la non linéarité le résout.
+* Comparer les principales fonctions d'activation (sigmoïde, tanh, ReLU, variantes, softmax) avec leurs dérivées et leurs usages.
+* Choisir une fonction d'activation adaptée à la couche de sortie et aux couches cachées d'un réseau.
+
+## Prérequis
+
+Ce chapitre suppose que vous maîtrisez les bases de Python, les tableaux NumPy vus dans le module NumPy pour l'analyse de données, ainsi que les notions de classification introduites dans le module Introduction au Machine Learning. Une familiarité avec les produits scalaires et les matrices vous aidera à suivre les calculs.
+
+## Du neurone biologique au neurone artificiel
+
+L'idée de reproduire le calcul du cerveau n'est pas nouvelle. En 1943, Warren McCulloch et Walter Pitts proposent le premier modèle formel d'un neurone binaire : des entrées pondérées sont additionnées, puis un seuil décide si le neurone s'active. Ce modèle montre qu'un assemblage de neurones simples peut représenter des opérations logiques.
+
+En 1958, Frank Rosenblatt construit le Perceptron sur la machine Mark I, équipée physiquement de 400 potentiomètres pour ajuster les poids. L'engouement est fort, mais en 1969 Marvin Minsky et Seymour Papert publient le livre « Perceptrons » et démontrent une limite majeure : un perceptron à une seule couche ne peut pas résoudre des problèmes non linéairement séparables comme XOR. S'ensuit un premier hiver de l'intelligence artificielle.
+
+La rétropropagation, popularisée en 1986 par Rumelhart, Hinton et Williams, relance la recherche. Pourtant, dans les années 1990, les machines à vecteurs de support et les arbres dominent la pratique. Le Deep Learning explose à partir de 2012 quand AlexNet remporte ImageNet grâce à de grands jeux de données étiquetées et à deux cartes graphiques GeForce GTX 580 qui parallélisent les calculs matriciels.
+
+| Année | Étape marquante | Apport principal |
+| --- | --- | --- |
+| 1943 | McCulloch et Pitts | Premier neurone formel binaire |
+| 1958 | Rosenblatt | Perceptron et règle d'apprentissage |
+| 1969 | Minsky et Papert | Limite du perceptron sur XOR |
+| 1986 | Rumelhart, Hinton, Williams | Diffusion large de la rétropropagation |
+| 2012 | AlexNet | Victoire ImageNet avec GPU et données massives |
+
+<Callout type="info">
+
+Les réseaux de neurones dominent aujourd'hui la vision, l'audio et le langage. Sur de petites tables tabulaires, les modèles à arbres comme Random Forest ou Gradient Boosting restent souvent très compétitifs et plus simples à déployer.
+
+</Callout>
+
+## Modèle mathématique d'un neurone
+
+Un neurone artificiel reçoit des entrées `x1, ..., xd`. Chaque entrée est associée à un poids `w1, ..., wd` qui représente l'importance du signal. Le neurone calcule d'abord une préactivation :
+
+`z = w1 * x1 + ... + wd * xd + b`
+
+On écrit aussi `z = np.dot(w, x) + b`. Le terme `b` est le biais. Il décale le seuil d'activation indépendamment des entrées. Sans biais, la frontière de décision passe obligatoirement par l'origine, ce qui limite fortement les séparations possibles.
+
+Après la préactivation, une fonction d'activation `f` transforme `z` en sortie `a = f(z)`. Cette sortie peut être binaire, continue, ou interprétée comme une probabilité.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+x = np.array([2.0, 0.5, 1.0])
+w = rng.normal(0, 1, size=3)
+b = 0.3
+
+z = np.dot(w, x) + b
+a = 1 / (1 + np.exp(-z))
+
+print("Entrées :", np.round(x, 2))
+print("Poids   :", np.round(w, 3))
+print("Biais   :", b)
+print("Préactivation z :", round(float(z), 4))
+print("Activation sigmoïde :", round(float(a), 4))
+```
+
+Le calcul vectoriel est essentiel : un réseau profond exécute des millions de produits scalaires. NumPy permet d'écrire cette opération de façon compacte et rapide.
+
+## Le perceptron de Rosenblatt
+
+Le perceptron est le premier algorithme d'apprentissage neuro inspiré. Il utilise une activation seuil de type Heaviside : la sortie vaut 1 si `z` est supérieur ou égal à 0, sinon 0.
+
+La règle de mise à jour s'applique échantillon par échantillon. Si la prédiction est correcte, rien ne change. Si la prédiction est fausse, les poids sont corrigés proportionnellement à l'erreur et à l'entrée.
+
+```python
+import numpy as np
+
+w = np.array([0.2, 0.4])
+b = 0.0
+x = np.array([1.0, 2.0])
+y_vrai = 1
+a = 1 if (np.dot(w, x) + b) >= 0 else 0
+eta = 0.1
+w_nouveau = w + eta * (y_vrai - a) * x
+print("Prédiction :", a)
+print("Nouveaux poids :", np.round(w_nouveau, 3))
+```
+
+L'idée importante est simple : quand le modèle se trompe, il déplace la frontière dans la bonne direction. Sur un jeu de données linéairement séparable, cette règle converge en un nombre fini d'itérations. Sur un jeu non séparable, la convergence n'est pas garantie.
+
+Implémentons maintenant un perceptron complet.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+
+class Perceptron:
+    def __init__(self, lr=0.1, epochs=50, seed=42):
+        self.lr = lr
+        self.epochs = epochs
+        self.seed = seed
+        self.errors_ = []
+
+    def fit(self, X, y):
+        rng = np.random.default_rng(self.seed)
+        self.w_ = np.zeros(X.shape[1])
+        self.b_ = 0.0
+        self.errors_ = []
+        for _ in range(self.epochs):
+            erreurs = 0
+            indices = rng.permutation(len(X))
+            for i in indices:
+                z = np.dot(self.w_, X[i]) + self.b_
+                a = 1 if z >= 0 else 0
+                erreur = y[i] - a
+                if erreur != 0:
+                    self.w_ += self.lr * erreur * X[i]
+                    self.b_ += self.lr * erreur
+                    erreurs += 1
+            self.errors_.append(erreurs)
+        return self
+
+    def predict(self, X):
+        z = X @ self.w_ + self.b_
+        return (z >= 0).astype(int)
+
+X, y = make_classification(
+    n_samples=120,
+    n_features=2,
+    n_redundant=0,
+    n_informative=2,
+    n_clusters_per_class=1,
+    class_sep=2.0,
+    random_state=42,
+)
+model = Perceptron(lr=0.1, epochs=25)
+model.fit(X, y)
+print("Erreurs par époque (5 premières) :", model.errors_[:5])
+print("Erreurs aux 5 dernières époques :", model.errors_[-5:])
+print("Exactitude finale :", round(float((model.predict(X) == y).mean()), 3))
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.plot(range(1, len(model.errors_) + 1), model.errors_, color="#6439ff", marker="o")
+ax.set_title("Nombre d'erreurs du perceptron par époque")
+ax.set_xlabel("Époque")
+ax.set_ylabel("Erreurs")
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+Quand les nuages sont bien séparés, la courbe d'erreurs descend jusqu'à zéro. Le perceptron a alors trouvé une frontière linéaire correcte.
+
+Visualisons cette frontière.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_classification
+
+class Perceptron:
+    def __init__(self, lr=0.1, epochs=30, seed=42):
+        self.lr = lr
+        self.epochs = epochs
+        self.seed = seed
+
+    def fit(self, X, y):
+        rng = np.random.default_rng(self.seed)
+        self.w_ = np.zeros(X.shape[1])
+        self.b_ = 0.0
+        for _ in range(self.epochs):
+            for i in rng.permutation(len(X)):
+                a = 1 if (np.dot(self.w_, X[i]) + self.b_) >= 0 else 0
+                erreur = y[i] - a
+                self.w_ += self.lr * erreur * X[i]
+                self.b_ += self.lr * erreur
+        return self
+
+    def predict(self, X):
+        return ((X @ self.w_ + self.b_) >= 0).astype(int)
+
+X, y = make_classification(
+    n_samples=120,
+    n_features=2,
+    n_redundant=0,
+    n_informative=2,
+    n_clusters_per_class=1,
+    class_sep=2.0,
+    random_state=42,
+)
+model = Perceptron().fit(X, y)
+
+x_min, x_max = X[:, 0].min() - 1, X[:, 0].max() + 1
+y_min, y_max = X[:, 1].min() - 1, X[:, 1].max() + 1
+xx, yy = np.meshgrid(np.linspace(x_min, x_max, 200), np.linspace(y_min, y_max, 200))
+grille = np.c_[xx.ravel(), yy.ravel()]
+zz = model.predict(grille).reshape(xx.shape)
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+ax.contourf(xx, yy, zz, alpha=0.25, cmap="coolwarm")
+ax.scatter(X[y == 0, 0], X[y == 0, 1], color="#4f75ff", label="Classe 0", edgecolor="white")
+ax.scatter(X[y == 1, 0], X[y == 1, 1], color="#6439ff", label="Classe 1", edgecolor="white")
+ax.set_title("Frontière de décision apprise par le perceptron")
+ax.set_xlabel("Variable 1")
+ax.set_ylabel("Variable 2")
+ax.legend()
+plt.tight_layout()
+plt.show()
+```
+
+## La limite fondamentale de XOR
+
+Le problème XOR vaut 1 quand exactement une des deux entrées vaut 1. Les points positifs sont sur une diagonale, les points négatifs sur l'autre. Aucune droite unique ne peut séparer ces deux groupes.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+
+class Perceptron:
+    def __init__(self, lr=0.1, epochs=100, seed=42):
+        self.lr = lr
+        self.epochs = epochs
+        self.seed = seed
+        self.errors_ = []
+
+    def fit(self, X, y):
+        rng = np.random.default_rng(self.seed)
+        self.w_ = np.zeros(X.shape[1])
+        self.b_ = 0.0
+        for _ in range(self.epochs):
+            erreurs = 0
+            for i in rng.permutation(len(X)):
+                a = 1 if (np.dot(self.w_, X[i]) + self.b_) >= 0 else 0
+                err = y[i] - a
+                if err != 0:
+                    self.w_ += self.lr * err * X[i]
+                    self.b_ += self.lr * err
+                    erreurs += 1
+            self.errors_.append(erreurs)
+        return self
+
+    def predict(self, X):
+        return ((X @ self.w_ + self.b_) >= 0).astype(int)
+
+X_xor = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+y_xor = np.array([0, 1, 1, 0])
+model = Perceptron(lr=0.1, epochs=100).fit(X_xor, y_xor)
+pred = model.predict(X_xor)
+print("Prédictions :", pred.tolist())
+print("Vrai :", y_xor.tolist())
+print("Exactitude :", round(float((pred == y_xor).mean()), 3))
+print("Erreurs dernières époques :", model.errors_[-5:])
+
+fig, ax = plt.subplots(figsize=(6.5, 4.5))
+for point, label in zip(X_xor, y_xor):
+    couleur = "#6439ff" if label == 1 else "#4f75ff"
+    ax.scatter(point[0], point[1], s=180, color=couleur, edgecolor="white")
+    ax.text(point[0] + 0.03, point[1] + 0.03, str(label), fontsize=12)
+ax.set_title("Le problème XOR n'est pas séparable par une droite")
+ax.set_xlabel("x1")
+ax.set_ylabel("x2")
+ax.set_xlim(-0.2, 1.3)
+ax.set_ylim(-0.2, 1.3)
+ax.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.show()
+```
+
+Le perceptron plafonne autour de 50 % d'exactitude. La solution consiste à combiner plusieurs neurones et une non linéarité. On peut voir XOR comme « OU moins ET » : un neurone détecte si au moins une entrée vaut 1, un autre détecte si les deux valent 1, puis la sortie active seulement le premier cas sans le second.
+
+```python
+import numpy as np
+
+X_xor = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+# Neurone cache 1 : OU logique (seuil a 0.5)
+z_ou = X_xor @ np.array([1.0, 1.0]) - 0.5
+h1 = (z_ou >= 0).astype(int)
+# Neurone cache 2 : ET logique (seuil a 1.5)
+z_et = X_xor @ np.array([1.0, 1.0]) - 1.5
+h2 = (z_et >= 0).astype(int)
+# Sortie : h1 ET NON h2
+z_out = h1 * 1.0 + h2 * (-2.0) - 0.5
+y_pred = (z_out >= 0).astype(int)
+
+for i in range(len(X_xor)):
+    print("Entrée", X_xor[i].tolist(), "h1=", h1[i], "h2=", h2[i], "sortie=", y_pred[i])
+```
+
+Avec deux neurones cachés et une combinaison non linéaire par seuils, XOR est résolu parfaitement.
+
+## Pourquoi la non linéarité est indispensable
+
+Si chaque couche applique une fonction linéaire, alors composer plusieurs couches revient à multiplier des matrices. Le résultat reste une seule transformation linéaire.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(42)
+x = rng.normal(size=4)
+W1 = rng.normal(size=(5, 4))
+W2 = rng.normal(size=(3, 5))
+W3 = rng.normal(size=(2, 3))
+
+sortie_profonde = W3 @ (W2 @ (W1 @ x))
+matrice_equivalente = (W3 @ W2 @ W1) @ x
+
+print("Sortie en 3 couches linéaires :", np.round(sortie_profonde, 6))
+print("Sortie matrice équivalente   :", np.round(matrice_equivalente, 6))
+print("Égales :", np.allclose(sortie_profonde, matrice_equivalente))
+```
+
+Sans non linéarité, même 1000 couches ne peuvent apprendre qu'un hyperplan. Les fonctions d'activation non linéaires permettent de plier l'espace et d'approximer des relations complexes. C'est l'intuition du théorème d'approximation universelle : un réseau avec assez de neurones cachés non linéaires peut approcher une large classe de fonctions.
+
+## Panorama des fonctions d'activation
+
+Le choix de l'activation influence l'apprentissage, la vitesse et la stabilité du gradient.
+
+### Sigmoïde
+
+La sigmoïde transforme un réel en valeur entre 0 et 1 :
+
+`sigmoid(z) = 1 / (1 + exp(moins z))`
+
+Sa dérivée maximale vaut 0,25. En profondeur, les gradients se multiplient couche après couche et deviennent très petits. C'est la disparition du gradient.
+
+```python
+import numpy as np
+
+derivee_max = 0.25
+for couches in [1, 2, 5, 10]:
+    print(f"{couches} couches : gradient ~ {derivee_max ** couches:.8f}")
+```
+
+La sigmoïde reste utile en sortie de classification binaire, car sa valeur s'interprète comme une probabilité.
+
+### Tanh
+
+La tangente hyperbolique renvoie une valeur entre moins un et 1. Elle est centrée en zéro, ce qui aide souvent l'optimisation par rapport à la sigmoïde. Elle sature aussi pour les grandes valeurs absolues.
+
+### ReLU et variantes
+
+ReLU vaut `max(0, z)`. Sa dérivée vaut 1 quand `z` est positif, 0 sinon. Elle est simple, rapide et évite la saturation côté positif. Son défaut est le neurone mort : si un neurone ne reçoit plus que des valeurs négatives, son gradient reste nul.
+
+Leaky ReLU laisse passer une petite pente côté négatif (`alpha = 0.01`), ce qui réduit ce problème. ELU produit des valeurs négatives lisses. GELU est une activation lisse très utilisée dans les Transformers.
+
+```python
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.special import erf
+
+z = np.linspace(-5, 5, 400)
+
+def sigmoid(x):
+    return 1 / (1 + np.exp(-x))
+
+def dsigmoid(x):
+    s = sigmoid(x)
+    return s * (1 - s)
+
+def dtanh(x):
+    return 1 - np.tanh(x) ** 2
+
+def relu(x):
+    return np.maximum(0, x)
+
+def drelu(x):
+    return (x > 0).astype(float)
+
+def leaky_relu(x, alpha=0.1):
+    return np.where(x > 0, x, alpha * x)
+
+def dleaky_relu(x, alpha=0.1):
+    return np.where(x > 0, 1.0, alpha)
+
+def elu(x, alpha=1.0):
+    return np.where(x > 0, x, alpha * (np.exp(x) - 1))
+
+def delu(x, alpha=1.0):
+    return np.where(x > 0, 1.0, elu(x, alpha) + alpha)
+
+def gelu(x):
+    return 0.5 * x * (1 + erf(x / np.sqrt(2)))
+
+def dgelu(x):
+    # approximation numérique de dérivée pour visualisation
+    eps = 1e-5
+    return (gelu(x + eps) - gelu(x - eps)) / (2 * eps)
+
+fonctions = [
+    ("Sigmoïde", sigmoid(z), dsigmoid(z), "#6439ff"),
+    ("Tanh", np.tanh(z), dtanh(z), "#4f75ff"),
+    ("ReLU", relu(z), drelu(z), "#00ccdd"),
+    ("Leaky ReLU", leaky_relu(z), dleaky_relu(z), "#7cf5ff"),
+    ("ELU", elu(z), delu(z), "#6439ff"),
+    ("GELU", gelu(z), dgelu(z), "#4f75ff"),
+]
+
+fig, axes = plt.subplots(2, 3, figsize=(9, 5))
+for ax, (nom, yv, dyv, couleur) in zip(axes.flat, fonctions):
+    ax.plot(z, yv, color=couleur, label="fonction")
+    ax.plot(z, dyv, color="#333333", linestyle="--", label="dérivée")
+    ax.set_title(nom)
+    ax.axhline(0, color="gray", linewidth=0.7)
+    ax.axvline(0, color="gray", linewidth=0.7)
+    ax.grid(True, alpha=0.2)
+axes.flat[0].legend(fontsize=7)
+plt.tight_layout()
+plt.show()
+```
+
+### Exemple de neurone ReLU mort
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+X = rng.normal(-2.0, 0.5, size=(20, 3))
+# Poids et biais choisis pour produire des préactivations négatives
+W = np.array([0.2, -0.1, 0.3])
+b = -2.0
+z = X @ W + b
+a = np.maximum(0, z)
+print("Préactivations (5 premières) :", np.round(z[:5], 3))
+print("Activations ReLU (5 premières) :", np.round(a[:5], 3))
+print("Neurones actifs :", int((a > 0).sum()), "sur", len(a))
+print("Gradient local ReLU :", (z > 0).astype(int)[:8].tolist())
+```
+
+Toutes les activations sont à zéro : ce neurone ne transmet plus rien et ne reçoit plus de gradient utile. En pratique, on limite ce risque avec une bonne initialisation, un taux d'apprentissage raisonnable et parfois Leaky ReLU.
+
+### Softmax pour la sortie multiclasse
+
+Softmax transforme un vecteur de scores en probabilités positives qui somment à 1. On soustrait le maximum avant l'exponentielle pour stabiliser le calcul.
+
+```python
+import numpy as np
+
+z_scores = np.array([2.0, 1.0, 0.1])
+exp_z = np.exp(z_scores - np.max(z_scores))
+probas = exp_z / np.sum(exp_z)
+print("Scores :", z_scores)
+print("Probabilités softmax :", np.round(probas, 4))
+print("Somme :", round(float(probas.sum()), 6))
+```
+
+## Comment choisir une activation
+
+| Contexte | Activation recommandée | Pourquoi |
+| --- | --- | --- |
+| Sortie régression | Linéaire | La sortie peut prendre toute valeur réelle |
+| Sortie binaire | Sigmoïde | Sortie interprétable comme probabilité |
+| Sortie multiclasse | Softmax | Probabilités qui somment à 1 |
+| Couches cachées modernes | ReLU | Simple, rapide, bon gradient côté positif |
+| Couches cachées avec risque de neurones morts | Leaky ReLU ou ELU | Garde un gradient côté négatif |
+| Transformers modernes | GELU | Activation lisse souvent efficace |
+
+Le bon réflexe est de commencer simple : ReLU en couches cachées, puis softmax ou sigmoïde en sortie selon la tâche.
+
+## Pièges classiques et bonnes pratiques
+
+* Oublier le biais réduit la capacité du modèle. Un neurone sans biais ne peut pas déplacer sa frontière librement.
+* Utiliser une sigmoïde dans des couches cachées très profondes peut ralentir fortement l'apprentissage à cause de la saturation.
+* Croire qu'empiler des couches linéaires augmente la puissance du modèle est une erreur : sans non linéarité, la composition reste linéaire.
+* Initialiser des ReLU avec des biais trop négatifs peut créer des neurones morts dès le départ.
+* Pour une classification multiclasse, on n'utilise pas une sigmoïde par classe sans raison ; softmax avec entropie croisée est le choix standard.
+
+<Callout type="warn">
+
+Ne confondez pas la formule mathématique et son implémentation numérique. La fonction softmax doit toujours être calculée en version stable, en soustrayant le maximum des scores avant `exp`, sinon vous risquez des débordements numériques.
+
+</Callout>
+
+<Callout type="tip">
+
+Quand vous déboguez un réseau, commencez par un petit jeu de données synthétique que vous comprenez parfaitement, comme XOR ou deux nuages séparables. Si le modèle échoue sur ce cas simple, le problème vient souvent de l'architecture, de l'activation ou du taux d'apprentissage.
+
+</Callout>
+
+## Résumé du chapitre
+
+| Concept | Rôle | Exemple |
+| --- | --- | --- |
+| Préactivation | Somme pondérée des entrées | `z = np.dot(w, x) + b` |
+| Biais | Décale la frontière de décision | `b = 0.3` |
+| Perceptron | Classifieur linéaire historique | `w += eta * erreur * x` |
+| XOR | Problème non linéairement séparable | Perceptron simple échoue |
+| ReLU | Activation cachée moderne | `np.maximum(0, z)` |
+| Softmax | Probabilités multiclasse | `np.exp(z)/np.sum(np.exp(z))` |
+
+Les points essentiels à retenir :
+
+* Un neurone calcule une somme pondérée puis applique une activation.
+* Le perceptron apprend bien sur un problème linéairement séparable, mais pas sur XOR.
+* La non linéarité est la clé qui donne aux réseaux multicouches leur puissance.
+* ReLU est le choix par défaut en couches cachées, sigmoïde ou softmax en sortie selon la tâche.
+* Les problèmes de gradient (disparition, saturation, neurones morts) guident le choix des activations.
+
+À ce stade, vous savez expliquer le mécanisme interne d'un neurone et justifier le choix d'une activation. Le chapitre suivant assemble ces briques pour construire un perceptron multicouche entraîné par rétropropagation.
+
+## Exercices d'application
+
+<Exercise n="1" title="Biais indispensable" level="Échauffement">
+
+Écrivez une fonction qui calcule la sortie d'un neurone avec biais puis sans biais pour l'entrée `x = [2, 1]` et les poids `w = [0.5, 0.5]`. Comparez les préactivations quand `b = moins 2`.
+
+</Exercise>
+
+<Solution>
+
+Sans biais, la préactivation vaut `1,5` et le neurone s'active. Avec un biais de valeur négative, on peut ramener la préactivation sous zéro et changer la décision. Le biais offre donc un contrôle du seuil.
+
+```python
+import numpy as np
+
+x = np.array([2.0, 1.0])
+w = np.array([0.5, 0.5])
+
+z_sans_biais = np.dot(w, x)
+z_avec_biais = np.dot(w, x) - 2.0
+
+print("z sans biais :", z_sans_biais)
+print("z avec biais :", z_avec_biais)
+print("Activation seuil sans biais :", int(z_sans_biais >= 0))
+print("Activation seuil avec biais :", int(z_avec_biais >= 0))
+```
+
+</Solution>
+
+<Exercise n="2" title="Comparer sigmoïde et ReLU" level="Application">
+
+Calculez les sorties de la sigmoïde et de ReLU pour les valeurs `moins 3, moins 1, 0, 1, 3`. Affichez aussi les dérivées simples utilisées en pratique (0,25 maximal pour la sigmoïde en rappel, dérivée de ReLU par masque).
+
+</Exercise>
+
+<Solution>
+
+On observe que la sigmoïde écrase les grandes valeurs vers 0 ou 1, alors que ReLU laisse passer intactement les valeurs positives. La dérivée de ReLU est nulle côté négatif et vaut 1 côté positif.
+
+```python
+import numpy as np
+
+z = np.array([-3.0, -1.0, 0.0, 1.0, 3.0])
+sig = 1 / (1 + np.exp(-z))
+sig_deriv = sig * (1 - sig)
+relu_vals = np.maximum(0, z)
+relu_deriv = (z > 0).astype(int)
+
+for i in range(len(z)):
+    print(
+        f"z={z[i]:>4} | sig={sig[i]:.4f} | d_sig={sig_deriv[i]:.4f} | relu={relu_vals[i]:.1f} | d_relu={relu_deriv[i]}"
+    )
+```
+
+</Solution>
+
+<Exercise n="3" title="Résoudre XOR avec des poids choisis" level="Approfondissement">
+
+Vérifiez en NumPy une combinaison de deux neurones cachés qui résout XOR. Affichez les sorties intermédiaires et la sortie finale pour les quatre entrées possibles.
+
+</Exercise>
+
+<Solution>
+
+Le premier neurone code un OU logique, le second code un ET logique. La sortie finale active le OU mais désactive le cas où les deux entrées valent 1. Cette composition crée une séparation non linéaire.
+
+```python
+import numpy as np
+
+X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+h_ou = ((X @ np.array([1, 1]) - 0.5) >= 0).astype(int)
+h_et = ((X @ np.array([1, 1]) - 1.5) >= 0).astype(int)
+sortie = ((h_ou * 1 + h_et * (-2) - 0.5) >= 0).astype(int)
+
+print("x1 x2 | ou et | xor")
+for i in range(len(X)):
+    print(f" {X[i,0]}  {X[i,1]} |  {h_ou[i]}  {h_et[i]} |  {sortie[i]}")
+```
+
+</Solution>

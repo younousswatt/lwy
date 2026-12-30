@@ -129,9 +129,10 @@ Les dictionnaires sont des collections de paires clé-valeur non ordonnées.
 
 ```python
 personne = {
-    "nom": "Alice",
-    "age": 25,
-    "ville": "Paris"
+    "nom": "Younouss Watt",
+    "age": 22,
+    "ville": "Dakar",
+    "formation": "IA et Big Data à l'ESMT"
 }
 vide = {}
 ```
@@ -139,25 +140,30 @@ vide = {}
 **Accès aux valeurs** :
 
 ```python
-personne = {"nom": "Alice", "age": 25}
-nom = personne["nom"]           # "Alice"
-age = personne.get("age")       # 25
+personne = {"nom": "Younouss Watt", "age": 22, "ville": "Dakar"}
+nom = personne["nom"]           # "Younouss Watt"
+age = personne.get("age")       # 22
 inconnu = personne.get("pays", "Inconnu")  # "Inconnu" (valeur par défaut)
+print(f"{nom} habite à {personne['ville']}.")
+```
+
+```output
+Younouss Watt habite à Dakar.
 ```
 
 **Modification et ajout** :
 
 ```python
-personne = {"nom": "Alice", "age": 25}
+personne = {"nom": "Younouss Watt", "age": 22, "ville": "Dakar"}
 personne["age"] = 26         # Modification
 personne["pays"] = "France"  # Ajout
-personne.update({"ville": "Paris", "code": 75001})  # Ajout multiple
+personne.update({"ville": "Dakar", "code": 75001})  # Ajout multiple
 ```
 
 **Suppression** :
 
 ```python
-personne = {"nom": "Alice", "age": 25, "ville": "Paris"}
+personne = {"nom": "Younouss Watt", "age": 22, "ville": "Dakar"}
 del personne["age"]           # Supprime la clé
 valeur = personne.pop("ville")  # Supprime et renvoie la valeur
 ```
@@ -165,16 +171,16 @@ valeur = personne.pop("ville")  # Supprime et renvoie la valeur
 **Itération** :
 
 ```python
-personne = {"nom": "Alice", "age": 25, "ville": "Paris"}
+personne = {"nom": "Younouss Watt", "age": 22, "ville": "Dakar"}
 
 for cle in personne:
     print(cle)  # "nom", "age", "ville"
 
 for valeur in personne.values():
-    print(valeur)  # "Alice", 25, "Paris"
+    print(valeur)  # "Younouss Watt", 22, "Dakar"
 
 for cle, valeur in personne.items():
-    print(f"{cle}: {valeur}")  # "nom: Alice", "age: 25", "ville: Paris"
+    print(f"{cle}: {valeur}")  # "nom: Younouss Watt", "age: 22", "ville: Dakar"
 ```
 
 ### Sets
@@ -294,7 +300,7 @@ Toujours vérifier que l'index existe avant d'y accéder.
 **Clé manquante dans un dictionnaire (KeyError)**
 
 ```python
-personne = {"nom": "Alice"}
+personne = {"nom": "Younouss Watt"}
 print(personne["age"])  # KeyError: 'age'
 ```
 
@@ -302,7 +308,7 @@ La clé "age" n'existe pas dans le dictionnaire.
 
 <Callout type="warn">
 ```python
-personne = {"nom": "Alice"}
+personne = {"nom": "Younouss Watt"}
 age = personne.get("age", "Inconnu")  # Utilisez get() avec valeur par défaut
 ```
 Utilisez `get()` avec une valeur par défaut pour éviter KeyError.
@@ -371,7 +377,7 @@ Créez un tuple avec trois éléments (nom, age, ville). Déballez-le dans trois
 
 <Solution>
 ```python
-coordonnees = ("Alice", 25, "Paris")
+coordonnees = ("Younouss Watt", 25, "Dakar")
 nom, age, ville = coordonnees
 
 print(f"Nom : {nom}")
@@ -387,7 +393,7 @@ Créez un dictionnaire représentant un étudiant avec les clés : nom, age, not
 <Solution>
 ```python
 etudiant = {
-    "nom": "Alice",
+    "nom": "Younouss Watt",
     "age": 20,
     "notes": [15, 18, 12, 16]
 }
@@ -484,47 +490,7 @@ Créez un gestionnaire de contacts avec les fonctionnalités suivantes :
 Utilisez des fonctions pour chaque opération.
 </Exercise>
 
-<Solution>
-```python
-contacts = {}
 
-def ajouter_contact(nom, telephone, email):
-    contacts[nom] = {"telephone": telephone, "email": email}
-    print(f"Contact {nom} ajouté")
-
-def rechercher_contact(nom):
-    if nom in contacts:
-        return contacts[nom]
-    return None
-
-def supprimer_contact(nom):
-    if nom in contacts:
-        del contacts[nom]
-        print(f"Contact {nom} supprimé")
-    else:
-        print(f"Contact {nom} non trouvé")
-
-def lister_contacts():
-    for nom, infos in contacts.items():
-        print(f"{nom} : {infos['telephone']}, {infos['email']}")
-
-# Tests
-ajouter_contact("Alice", "0123456789", "alice@email.com")
-ajouter_contact("Bob", "0987654321", "bob@email.com")
-
-print("Contacts :")
-lister_contacts()
-
-print("\nRecherche Alice :")
-print(rechercher_contact("Alice"))
-
-print("\nSuppression Bob :")
-supprimer_contact("Bob")
-
-print("\nContacts après suppression :")
-lister_contacts()
-```
-</Solution>
 
 ## Livrable
 
@@ -565,3 +531,9 @@ Créez un gestionnaire de contacts en Python. Le gestionnaire doit inclure :
 - [Real Python - Dictionaries](https://realpython.com/python-dictionaries/) : Guide détaillé sur les dictionnaires.
 - [Python Sets](https://www.w3schools.com/python/python_sets.asp) : Tutoriel sur les sets.
 - [Python Sorting](https://docs.python.org/3/howto/sorting.html) : Documentation sur le tri en Python.
+
+## Manipuler les collections sous Windows
+
+Dans PowerShell, lancez le fichier qui contient vos listes, dictionnaires ou ensembles avec `py .\collections.py`. Pour comparer une structure avant et apres une operation, affichez-la avec `print()` ou examinez-la dans le debogueur VS Code apres un arret sur point d'arret.
+
+Les chemins Windows sont des chaines avec des antislashs. Pour eviter qu'ils soient interpretes comme des sequences d'echappement, preferez `pathlib.Path` ou une chaine brute telle que `r"C:\donnees\fichier.csv"`.
